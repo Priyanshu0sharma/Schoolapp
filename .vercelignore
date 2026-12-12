@@ -1,0 +1,6 @@
+*.sqlite3*
+**/*.sqlite3*
+**/*.log
+.env*
+.venv
+school/test_*.py
