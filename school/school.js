@@ -131,8 +131,13 @@ function renderLogin(message = "") {
     </main>`;
 }
 
+function enabled(page) {
+  return model.modules?.[page] !== false;
+}
+
 function allowedPage(page) {
-  return Object.hasOwn(sections, page) && (!["accounts", "settings"].includes(page) || admin()) ? page : "dashboard";
+  return Object.hasOwn(sections, page) && enabled(page) &&
+    (!["accounts", "settings"].includes(page) || admin()) ? page : "dashboard";
 }
 
 function navigate() {
@@ -157,14 +162,20 @@ async function syncReadOnlyPage() {
     if (JSON.stringify(next) !== JSON.stringify(current)) {
       model = next;
       applyWorkspace(model.workspace);
+      view.page = allowedPage(view.page);
       render();
     }
   } catch (error) {
     if (error.status === 401 && model === current) showError(error);
+    if (error.status === 403 && model === current) {
+      model = null;
+      renderLogin(error.message);
+    }
   }
 }
 
 function navItem(key) {
+  if (!enabled(key)) return "";
   const [label, glyph] = sections[key];
   return `<a href="#${key}" class="nav-link ${view.page === key ? "active" : ""}" ${view.page === key ? 'aria-current="page"' : ""}>
     ${icon(glyph)}<span>${key === "students" && parent() ? "My Child" : label}</span>
@@ -205,7 +216,7 @@ function render() {
             <span>School Portal</span>${icon("chevron")}<strong>${parent() && view.page === "students" ? "My Child" : title}</strong>
           </div>
           <div class="top-actions">
-            <a class="icon-btn top-bell" href="#notifications" aria-label="Notifications, ${unread()} unread" title="Notifications">${icon("bell")}${unread() ? "<i></i>" : ""}</a>
+            ${enabled("notifications") ? `<a class="icon-btn top-bell" href="#notifications" aria-label="Notifications, ${unread()} unread" title="Notifications">${icon("bell")}${unread() ? "<i></i>" : ""}</a>` : ""}
             <button type="button" class="account-button" data-action="password" title="Account settings" aria-label="Account settings">
               ${avatar(user.name)}<span><strong>${safe(user.name)}</strong><small>${roles[user.role]}</small></span>${icon("down")}
             </button>
@@ -215,7 +226,7 @@ function render() {
       </div>
       <nav class="mobile-tabs" aria-label="Quick navigation">
         ${[["dashboard", "Home"], [parent() ? "students" : "attendance", parent() ? "My Child" : "Attendance"],
-          ["academics", "Marks"], ["calendar", "Calendar"]].map(([key, label]) =>
+          ["academics", "Marks"], ["calendar", "Calendar"]].filter(([key]) => enabled(key)).map(([key, label]) =>
           `<a href="#${key}" ${view.page === key ? 'aria-current="page"' : ""}>${icon(sections[key][1])}<span>${label}</span></a>`).join("")}
         <button type="button" data-action="menu" aria-expanded="false" aria-controls="sidebar">${icon("menu")}<span>More</span></button>
       </nav>
@@ -297,9 +308,9 @@ function dashboard() {
   const name = model.user.name.split(" ")[0];
   const published = model.marks.filter(mark => mark.published);
   const next = model.events.filter(event => event.end >= model.today);
-  const controls = admin() ? action("New notice", "notice-edit", "plus", "primary")
+  const controls = admin() && enabled("notices") ? action("New notice", "notice-edit", "plus", "primary")
     : parent() ? `<a href="#students" class="btn primary">${icon("users")} Student profile</a>`
-    : `<a href="#attendance" class="btn primary">${icon("attendance")} Take attendance</a>`;
+    : enabled("attendance") && !admin() ? `<a href="#attendance" class="btn primary">${icon("attendance")} Take attendance</a>` : "";
   return heading("Overview", parent() ? "Your child's school activity at a glance." : "Your school at a glance.", controls) + `
     <section class="welcome">
       <div class="welcome-copy">
@@ -307,21 +318,21 @@ function dashboard() {
         <h2>Welcome, ${safe(name)}.</h2>
         <p>${parent() && student ? "See " + safe(student.name.split(" ")[0]) + "’s attendance, results and school updates." :
           "Keep up with attendance, academic progress and school announcements."}</p>
-        <a href="#calendar">View academic calendar ${icon("arrow")}</a>
+        ${enabled("calendar") ? `<a href="#calendar">View academic calendar ${icon("arrow")}</a>` : ""}
       </div>
     </section>
     <div class="metrics">
       ${kpi(parent() ? "Student profile" : "Total students", parent() ? student?.class || "-" : model.students.length,
         parent() ? student?.name || "No linked student" : "Across " + new Set(model.students.map(item => item.class)).size + " classes", "users", "green", "students")}
-      ${kpi("Attendance rate", rate(model.attendance), "Recorded attendance", "attendance", "lime", "attendance")}
-      ${kpi("Average score", average(published), published.length + " published subject results", "academics", "lilac", "academics")}
-      ${kpi("Unread updates", unread(), "School notifications", "bell", "amber", "notifications")}
+      ${enabled("attendance") ? kpi("Attendance rate", rate(model.attendance), "Recorded attendance", "attendance", "lime", "attendance") : ""}
+      ${enabled("academics") ? kpi("Average score", average(published), published.length + " published subject results", "academics", "lilac", "academics") : ""}
+      ${enabled("notifications") ? kpi("Unread updates", unread(), "School notifications", "bell", "amber", "notifications") : ""}
     </div>
     <div class="dashboard-grid">
-      ${panel("Attendance overview", "Last 10 recorded school days", attendanceChart(), pageLink("attendance", "View attendance"), "chart-panel")}
-      ${panel("Upcoming events", "", eventList(next.slice(0, 3)), pageLink("calendar", "View calendar"))}
+      ${enabled("attendance") ? panel("Attendance overview", "Last 10 recorded school days", attendanceChart(), pageLink("attendance", "View attendance"), "chart-panel") : ""}
+      ${enabled("calendar") ? panel("Upcoming events", "", eventList(next.slice(0, 3)), pageLink("calendar", "View calendar")) : ""}
     </div>
-    ${panel("Notice board", "Latest school announcements", noticeList(model.notices.slice(0, 3)), pageLink("notices", "All notices"), "dashboard-notices")}`;
+    ${enabled("notices") ? panel("Notice board", "Latest school announcements", noticeList(model.notices.slice(0, 3)), pageLink("notices", "All notices"), "dashboard-notices") : ""}`;
 }
 
 function options(items, value) {
@@ -376,7 +387,7 @@ function profile(student) {
 
 function studentsPage() {
   if (parent()) return heading("My Child", "Student and guardian details.") +
-    panel("Student profile", "", profile(model.students[0]), pageLink("academics", "View marksheet"));
+    panel("Student profile", "", profile(model.students[0]), enabled("academics") ? pageLink("academics", "View marksheet") : "");
   const classes = [["", "All classes"], ...(admin() ? model.classes : [model.user.scope])];
   return heading("Students", "Find student records, class details and guardian contacts.",
     admin() ? action("Add student", "student-edit", "plus", "primary") : "") +

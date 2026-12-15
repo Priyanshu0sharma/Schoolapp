@@ -2,6 +2,28 @@
 
 CampusDesk gives each school its own branded workspace for student records, daily attendance, marksheets, notices and the academic calendar.
 
+## Platform Admin (Phase 1)
+
+The Flask app serves the platform console at `/admin` and the individual school portals at `/s/<school-slug>`. Platform owners and supervisors have a separate session from school users.
+
+```powershell
+python -m pip install -r requirements.txt
+python -m school.platform_control init-owner --email owner@example.com --name "Platform Owner"
+python -m flask --app app run --port 5503
+```
+
+Sign in at [the local Admin App](http://127.0.0.1:5503/admin) with the password entered during setup. In **Schools**, create a workspace and its initial school administrator. Share the school's portal link separately with that administrator. For an existing workspace, register it in the platform catalog with:
+
+```powershell
+python -m school.platform_control register-existing green-valley
+```
+
+In **Supervisors**, create an operator account and assign schools. Supervisors can view aggregate attendance, enrollment, results and account counts for their assignments. Only the owner can change subscriptions, assignments or modules. Suspension blocks school logins and protected portal requests. The subscription dashboard measures configured monthly plan value, with payment collection outside the current phase.
+
+Owner setup and existing-school registration must use the same database as the deployed app. For Vercel, set `DATABASE_URL` in the terminal before running the setup command and in the deployment environment. The owner password is prompted in the terminal or supplied through `PLATFORM_OWNER_PASSWORD` for the setup command. Keep it out of the repository and deployment variables. SQLite files, real school records and initial passwords should never be committed.
+
+The next phases build out school staff roles and operations, then a separate Parents App. The existing school portal continues to provide the original school/admin, teacher and parent workflows.
+
 ## Review the app
 
 From the repository root:

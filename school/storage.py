@@ -16,7 +16,7 @@ class Postgres:
         import psycopg
         from psycopg.rows import dict_row
 
-        self.connection = psycopg.connect(url, row_factory=dict_row, connect_timeout=8)
+        self.connection = psycopg.connect(url, row_factory=dict_row, connect_timeout=8, prepare_threshold=None)
 
     def execute(self, statement, params=()):
         return self.connection.execute(statement.replace("?", "%s"), params)
@@ -63,7 +63,7 @@ def connect(slug, legacy_path, create=False):
                     "SELECT 1 FROM pg_namespace WHERE nspname=? AND has_schema_privilege(oid, 'USAGE')",
                     (name,)).fetchone():
                 raise MissingWorkspace()
-            db.execute(f'SET search_path TO "{name}"')
+            db.execute(f'SET LOCAL search_path TO "{name}"')
             return db
         except BaseException:
             db.close()

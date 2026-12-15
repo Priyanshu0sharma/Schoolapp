@@ -7,10 +7,31 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMediaType
 
 from school.server import ApiError, ROOT, SECURITY_HEADERS, run_api, school_slug
+from school.platform_control import MAX_AGE, dispatch
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 128000
 ASSETS = {"school.css", "school.js", "icons.js", "campus.png"}
+PLATFORM_COOKIE = "campusdesk_operator"
+
+
+def request_data():
+    if request.method == "GET":
+        return {}
+    origin = request.headers.get("Origin")
+    scheme = "https" if os.environ.get("VERCEL") else request.scheme
+    if request.headers.get("X-School-Request") != "1" or (origin and origin != f"{scheme}://{request.host}"):
+        raise ApiError(403, "Invalid request origin.")
+    data = request.get_json()
+    if not isinstance(data, dict):
+        raise ApiError(400, "Invalid request.")
+    return data
+
+
+def client_address():
+    if os.environ.get("VERCEL"):
+        return request.headers.get("x-vercel-forwarded-for", "unknown")
+    return request.remote_addr or "unknown"
 
 
 @app.after_request
@@ -26,9 +47,37 @@ def index(slug=None):
     return send_from_directory(ROOT, "index.html")
 
 
+@app.get("/admin")
+@app.get("/admin/")
+def platform_admin():
+    return send_from_directory(ROOT, "platform.html")
+
+
+@app.route("/api/platform/<path:route>", methods=["GET", "POST", "PUT"])
+def platform_api(route):
+    try:
+        result, token = dispatch(request.method, route, request_data(),
+                                 request.cookies.get(PLATFORM_COOKIE, ""), client_address())
+        response = jsonify(result)
+        if token is not None:
+            response.set_cookie(PLATFORM_COOKIE, token, max_age=MAX_AGE if token else 0,
+                                secure=request.is_secure or bool(os.environ.get("VERCEL")),
+                                httponly=True, samesite="Strict", path="/api/platform")
+        return response
+    except ApiError as error:
+        return jsonify(error=error.message), error.status
+    except RequestEntityTooLarge:
+        return jsonify(error="Request is too large."), 413
+    except (ValueError, OverflowError, BadRequest, UnsupportedMediaType):
+        return jsonify(error="Invalid request data."), 400
+    except Exception:
+        app.logger.exception("Platform request failed")
+        return jsonify(error="Platform service is temporarily unavailable."), 503
+
+
 @app.get("/<asset>")
 def asset_file(asset):
-    if asset in ASSETS:
+    if asset in ASSETS or asset in {"platform.css", "platform.js"}:
         return send_from_directory(ROOT, asset, max_age=300)
     return Response(status=404)
 
@@ -38,24 +87,15 @@ def asset_file(asset):
 def api(route, slug=None):
     try:
         slug = school_slug(slug or os.environ.get("SCHOOL_DEFAULT_WORKSPACE", "demo"))
-        data = {}
-        if request.method != "GET":
-            origin = request.headers.get("Origin")
-            scheme = "https" if os.environ.get("VERCEL") else request.scheme
-            if request.headers.get("X-School-Request") != "1" or (origin and origin != f"{scheme}://{request.host}"):
-                raise ApiError(403, "Invalid request origin.")
-            data = request.get_json()
-            if not isinstance(data, dict):
-                raise ApiError(400, "Invalid request.")
+        data = request_data()
         demo = slug == "demo" and os.environ.get("SCHOOL_DEMO") == "1"
         if slug == "demo" and not demo:
             raise ApiError(404, "Open your school's workspace link.")
         read_only = demo and bool(os.environ.get("VERCEL"))
         if read_only and request.method != "GET" and route not in ("login", "logout"):
             raise ApiError(403, "This shared demo is read-only. Use a school workspace to save changes.")
-        client = request.headers.get("x-vercel-forwarded-for") if os.environ.get("VERCEL") else request.remote_addr
         context = SimpleNamespace(command=request.method, headers=request.headers,
-                                  client_address=(client or "unknown",), server=SimpleNamespace(demo=demo))
+                                  client_address=(client_address(),), server=SimpleNamespace(demo=demo))
         result, cookie = run_api(context, "/api/" + route, data, slug)
         if read_only and route == "config":
             result["read_only"] = True
