@@ -3,16 +3,18 @@
 import os
 from types import SimpleNamespace
 
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, redirect, request, send_from_directory
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMediaType
 
 from school.server import ApiError, ROOT, SECURITY_HEADERS, run_api, school_slug
 from school.platform_control import MAX_AGE, dispatch
+from school.storage import database_url
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 128000
 ASSETS = {"school.css", "school.js", "icons.js", "campus.png"}
 PLATFORM_COOKIE = "campusdesk_operator"
+REVIEW_ASSETS = ROOT / "review"
 
 
 def request_data():
@@ -44,7 +46,25 @@ def response_headers(response):
 @app.get("/s/<slug>")
 @app.get("/s/<slug>/")
 def index(slug=None):
+    review_home = os.environ.get("SCHOOL_REVIEW_HOME")
+    if slug is None and (review_home == "1" or (review_home is None and os.environ.get("VERCEL") and not database_url())):
+        return redirect("/review/")
     return send_from_directory(ROOT, "index.html")
+
+
+@app.get("/review")
+def review_redirect():
+    return redirect("/review/")
+
+
+@app.get("/review/")
+@app.get("/review/<asset>")
+def review(asset="index.html"):
+    if asset not in {"index.html", "review.css", "review.js"}:
+        return Response(status=404)
+    response = send_from_directory(REVIEW_ASSETS, asset)
+    response.headers["X-Robots-Tag"] = "noindex"
+    return response
 
 
 @app.get("/admin")

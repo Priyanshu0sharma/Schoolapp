@@ -26,6 +26,12 @@ The next phases build out school staff roles and operations, then a separate Par
 
 ## Review the app
 
+Open `/review/` on the deployment for the public, mobile-friendly product tour. It needs no login, seed command, or database. In **School Management**, change Aarav's attendance or post a notice, then open **Parents** to see the update. In **Platform Admin**, change Cedar Grove's subscription or modules and check the effect in the other views. Demo changes live only in the current tab and **Reset demo** restores the sample data.
+
+For the public review link only, `python build_review.py` prepares a static Vercel project in `.review-deploy/`. Deploy that directory with the **Other** preset and no build command. It includes only the fictional tour and its visual assets. To share a protected Vercel preview, use its deployment's **Share** menu to create a [shareable link](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/sharable-links).
+
+The complete Flask deployment serves `/review/` from the same repository. On Vercel, the root URL opens the tour by default when no database is configured. Set `SCHOOL_REVIEW_HOME=1` to keep the tour as the home page after connecting Postgres. Keep `/admin` and `/s/<slug>` for authenticated operator and school workflows.
+
 From the repository root:
 
 ```powershell

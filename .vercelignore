@@ -4,3 +4,4 @@
 .env*
 .venv
 school/test_*.py
+.review-deploy/
