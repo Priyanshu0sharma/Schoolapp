@@ -139,7 +139,7 @@ async function startLiveUpdates() {
   }
 }
 
-function renderLogin(message = "") {
+function renderLogin(message = "", unavailable = false) {
   app.setAttribute("aria-busy", "false");
   app.innerHTML = `
     <main class="login">
@@ -149,15 +149,16 @@ function renderLogin(message = "") {
           <div class="overline">SCHOOL WORKSPACE</div>
           <h1>Welcome back.</h1>
           <p class="muted">Sign in to the school portal.</p>
-          <form id="login-form">
+          ${unavailable ? `<p class="error" role="alert">${safe(message)}</p>` : `<form id="login-form">
             <label>Email address<input type="email" name="email" required autocomplete="username" placeholder="you@example.com"></label>
             <label>Password<input type="password" name="password" required autocomplete="current-password"></label>
             <p class="error" role="alert" id="login-error">${safe(message)}</p>
             <button class="btn primary" type="submit">Sign in ${icon("arrow")}</button>
-          </form>
-          ${demo ? `<div class="demo-options"><span>Try a demo account</span><div>
+          </form>`}
+          ${demo && !unavailable ? `<div class="demo-options"><span>Try a demo account</span><div>
             ${Object.entries(roles).map(([role, label]) => action(label, "demo-" + role)).join("")}
           </div></div>` : ""}
+          <p class="login-footer login-links"><a href="/review/">Open product tour</a> &middot; <a href="/admin">Platform admin</a></p>
         </div>
         <p class="login-footer">${icon("lock")} CampusDesk ${workspace.email ? '&middot; <a href="mailto:' + safe(workspace.email) + '">Contact school</a>' : ""}</p>
       </div>
@@ -1007,7 +1008,7 @@ async function start() {
     if (location.hash) navigate();
     startLiveUpdates();
   } catch (error) {
-    renderLogin(error.status === 401 ? "" : error.message);
+    renderLogin(error.status === 401 ? "" : error.message, error.status === 404 || error.status === 503);
   }
 }
 

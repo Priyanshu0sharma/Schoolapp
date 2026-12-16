@@ -19,20 +19,20 @@ class ReviewTest(unittest.TestCase):
                 self.assertIn(b"School Management", response.data)
             self.assertEqual(client.get("/review/.env").status_code, 404)
 
-    def test_review_can_be_the_deployment_home(self):
-        with patch.dict("os.environ", {"SCHOOL_REVIEW_HOME": "1"}):
-            response = app.test_client().get("/")
-            self.assertEqual(response.location, "/review/")
-
-    def test_vercel_without_database_opens_the_tour(self):
+    def test_vercel_without_database_still_opens_school_login(self):
         environment = dict(os.environ)
-        environment.update(VERCEL="1", DATABASE_URL="", POSTGRES_URL="")
-        environment.pop("SCHOOL_REVIEW_HOME", None)
+        environment.update(VERCEL="1", DATABASE_URL="", POSTGRES_URL="", SCHOOL_REVIEW_HOME="1")
         with patch.dict(os.environ, environment, clear=True):
             client = app.test_client()
-            self.assertEqual(client.get("/").location, "/review/")
+            with client.get("/") as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertIsNone(response.location)
+                self.assertIn(b"School Workspace", response.data)
             with client.get("/review/") as response:
                 self.assertEqual(response.status_code, 200)
             admin = client.get("/api/platform/overview")
             self.assertEqual(admin.status_code, 503)
             self.assertIn("Database setup is pending", admin.json["error"])
+            school = client.get("/api/config")
+            self.assertEqual(school.status_code, 503)
+            self.assertIn("Database setup is pending", school.json["error"])

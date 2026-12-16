@@ -50,7 +50,7 @@ Open `/review/` on the deployment for the public, mobile-friendly product tour. 
 
 For the public review link only, `python build_review.py` prepares a static Vercel project in `.review-deploy/`. Deploy that directory with the **Other** preset and no build command. It includes only the fictional tour and its visual assets. To share a protected Vercel preview, use its deployment's **Share** menu to create a [shareable link](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/sharable-links).
 
-The complete Flask deployment serves `/review/` from the same repository. On Vercel, the root URL opens the tour by default when no database is configured. Set `SCHOOL_REVIEW_HOME=1` to keep the tour as the home page after connecting Postgres. Keep `/admin` and `/s/<slug>` for authenticated operator and school workflows.
+The complete Flask deployment serves `/review/` from the same repository. The root URL opens the school portal, and `/review/` opens the public tour. The school portal requires Postgres on Vercel. Use `/admin` for platform operators and `/s/<slug>` for a specific school.
 
 From the repository root:
 

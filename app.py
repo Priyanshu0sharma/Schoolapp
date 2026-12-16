@@ -57,9 +57,6 @@ def response_headers(response):
 @app.get("/s/<slug>")
 @app.get("/s/<slug>/")
 def index(slug=None):
-    review_home = os.environ.get("SCHOOL_REVIEW_HOME")
-    if slug is None and (review_home == "1" or (review_home is None and os.environ.get("VERCEL") and not database_url())):
-        return redirect("/review/")
     return send_from_directory(ROOT, "index.html")
 
 
@@ -126,12 +123,12 @@ def api(route, slug=None):
         slug = school_slug(slug or os.environ.get("SCHOOL_DEFAULT_WORKSPACE", "demo"))
         data = request_data()
         demo = slug == "demo" and os.environ.get("SCHOOL_DEMO") == "1"
-        if slug == "demo" and not demo:
-            raise ApiError(404, "Open your school's workspace link.")
         read_only = demo and bool(os.environ.get("VERCEL"))
         if read_only and request.method != "GET" and route not in ("login", "logout"):
             raise ApiError(403, "This shared demo is read-only. Use a school workspace to save changes.")
         require_deployed_database()
+        if slug == "demo" and not demo:
+            raise ApiError(404, "Open your school's workspace link.")
         context = SimpleNamespace(command=request.method, headers=request.headers,
                                   client_address=(client_address(),), server=SimpleNamespace(demo=demo))
         result, cookie = run_api(context, "/api/" + route, data, slug)

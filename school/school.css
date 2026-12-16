@@ -342,6 +342,7 @@ dialog::backdrop { background: #12281ec0; }
 .logo-field .logo-mark { width: 48px; height: 48px; }
 .logo-field label { flex: 1; min-width: min(100%, 205px); }
 .login-footer a { text-decoration: underline; }
+.login-links { margin-top: 18px; }
 .login-image p { overflow-wrap: anywhere; }
 .demo-banner { margin: 0 0 12px; padding: 8px 12px; background: #fff2d9; color: #6e4a16; border-radius: 6px; font-size: 14px; }
 
