@@ -4,6 +4,13 @@ import os
 import re
 import sqlite3
 
+if __package__:
+    from .environment import load_environment
+else:
+    from environment import load_environment
+
+load_environment()
+
 SLUG = re.compile(r"[a-z][a-z0-9-]{1,38}[a-z0-9]")
 
 

@@ -2,6 +2,24 @@
 
 CampusDesk gives each school its own branded workspace for student records, daily attendance, marksheets, notices and the academic calendar.
 
+## Neon Postgres and Realtime
+
+```powershell
+neon init -y --org-id org-frosty-dew-26663248 --project-id dark-sky-33703116 --branch production --services postgres,realtime
+$env:CAMPUSDESK_REALTIME_ORIGINS = 'http://127.0.0.1:5505,https://YOUR-PROJECT.vercel.app'
+neon deploy
+python -m pip install -r requirements.txt
+npm ci
+npm run build
+npm start
+```
+
+Replace the example Vercel origin with the actual deployment origin before applying the allowlist. For an existing allowlist, include every origin that should remain permitted. Neon writes service values to `.env.local` or `.env`. Flask and school provisioning commands read these files; environment values take precedence. In Vercel, set `DATABASE_URL`, `NEON_REALTIME_URL` and `NEON_REALTIME_SECRET` in the project environment. Keep the secret server-side.
+
+The school portal subscribes to notification revisions after login. Attendance exceptions, published marks and notices can refresh the relevant parent or school view immediately. The authenticated portal API still serves the records, and the 30-second refresh remains available when a subscription is unavailable. The product tour is independent of both services.
+
+Run `python smoke_neon.py --require-realtime` to create a temporary school schema, test student and attendance writes through HTTP, and confirm delivery of a notice over Realtime. The smoke test drops its schema afterward. Use a Neon development branch for repeat testing. To verify the UI, sign in as the parent in one browser and as the teacher in another. Mark the linked student absent or late and save. The parent page should reflect the change before the 30-second refresh.
+
 ## Platform Admin (Phase 1)
 
 The Flask app serves the platform console at `/admin` and the individual school portals at `/s/<school-slug>`. Platform owners and supervisors have a separate session from school users.
@@ -47,7 +65,7 @@ Open [the local demo](http://127.0.0.1:5501/). The sign-in page has demo shortcu
 
 ## Deploy on Vercel
 
-1. Import this repository into Vercel. Keep **Root Directory** at the repository root and use the **Flask** preset with its default build and output settings.
+1. Import this repository into Vercel. Keep **Root Directory** at the repository root and select the **Flask** preset. Leave the dashboard's build and output overrides unset so `vercel.json` builds the Realtime asset.
 2. Connect a Postgres database from the Vercel Marketplace, for example Neon. Set **DATABASE_URL** in Vercel to the pooled TLS connection string. The database role needs permission to create schemas when provisioning. Give previews and production separate databases if both will be used. The server also recognizes **POSTGRES_URL**.
 3. Before opening the deployment, provision its workspaces from a trusted terminal with the connection string for that same database. Keep connection strings and passwords out of Git and screenshots.
 

@@ -496,6 +496,7 @@ def school_slug(value):
 
 def run_api(request, path, data, slug):
     request.cookie_name = "school_session_" + slug.replace("-", "_")
+    request.school = slug
     if __package__:
         from .platform_control import school_policy
     else:
@@ -616,10 +617,19 @@ class Handler(BaseHTTPRequestHandler):
         if (method, path) == ("POST", "/api/login"):
             return Handler.login(self, db, data)
         token = Handler.cookie_token(self)
-        user = db.execute("""SELECT a.* FROM accounts a JOIN sessions s ON a.id=s.user_id
+        user = db.execute("""SELECT a.*,s.expires AS session_expiry FROM accounts a JOIN sessions s ON a.id=s.user_id
                              WHERE s.token=? AND s.expires>?""", (token, int(time.time()))).fetchone()
         if user is None:
             raise ApiError(401, "Please sign in.")
+        if (method, path) == ("GET", "/api/live/notifications"):
+            if not isinstance(db, Postgres):
+                return {"subscription": None}, None
+            if __package__:
+                from .realtime import notification_subscription
+            else:
+                from realtime import notification_subscription
+            subscription = notification_subscription(db, self.school, user, token, self.policy["modules"])
+            return {"subscription": subscription}, None
         expired = f"{self.cookie_name}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
         if (method, path) == ("POST", "/api/logout"):
             db.execute("DELETE FROM sessions WHERE token=?", (token,))

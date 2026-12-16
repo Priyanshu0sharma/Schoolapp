@@ -86,6 +86,7 @@ function flash(message) {
 
 function showError(error) {
   if (error.status === 401 && model) {
+    stopLiveUpdates();
     model = null;
     if (editor.open) editor.close();
     renderLogin("Your session ended. Please sign in again.");
@@ -101,6 +102,37 @@ async function refresh() {
   view.month ||= model.today.slice(0, 7) + "-01";
   app.setAttribute("aria-busy", "false");
   render();
+}
+
+let stopLive;
+let liveStart = 0;
+
+function stopLiveUpdates() {
+  liveStart++;
+  stopLive?.();
+  stopLive = undefined;
+}
+
+async function startLiveUpdates() {
+  stopLiveUpdates();
+  const generation = liveStart;
+  try {
+    const initial = (await api("live/notifications")).subscription;
+    if (!initial || generation !== liveStart || !model) return;
+    const { watchNotifications } = await import("/realtime-browser.js");
+    if (generation !== liveStart || !model) return;
+    let first = initial;
+    stopLive = watchNotifications(async () => {
+      if (first) {
+        const subscription = first;
+        first = undefined;
+        return subscription;
+      }
+      return (await api("live/notifications")).subscription;
+    }, syncReadOnlyPage);
+  } catch {
+    // The existing refresh loop continues if Realtime is unavailable.
+  }
 }
 
 function renderLogin(message = "") {
@@ -155,7 +187,9 @@ function navigate() {
 async function syncReadOnlyPage() {
   const current = model;
   const page = view.page;
-  if (!current || editor.open || document.hidden) return;
+  const readOnlyPage = ["dashboard", "notices", "calendar", "notifications"].includes(page) ||
+    (current?.user.role === "parent" && ["attendance", "academics"].includes(page));
+  if (!current || !readOnlyPage || editor.open || document.hidden) return;
   try {
     const next = await api("portal");
     if (model !== current || editor.open || view.page !== page || document.hidden) return;
@@ -168,6 +202,7 @@ async function syncReadOnlyPage() {
   } catch (error) {
     if (error.status === 401 && model === current) showError(error);
     if (error.status === 403 && model === current) {
+      stopLiveUpdates();
       model = null;
       renderLogin(error.message);
     }
@@ -655,6 +690,7 @@ function passwordEditor(id) {
     await api(account ? "accounts/" + id + "/password" : "password", "POST", data);
     if (account) flash("Password reset.");
     else {
+      stopLiveUpdates();
       model = null;
       renderLogin("Password changed. Sign in with your new password.");
     }
@@ -690,12 +726,14 @@ async function signIn(data) {
     await api("login", "POST", data);
     await refresh();
     if (location.hash) navigate();
+    startLiveUpdates();
   } catch (error) {
     document.querySelector("#login-error").textContent = error.message;
   }
 }
 
 function signOut() {
+  stopLiveUpdates();
   model = null;
   Object.assign(view, { page: "dashboard", group: "", query: "", day: "", month: "", student: "", exam: "" });
   history.replaceState(null, "", location.pathname);
@@ -793,7 +831,7 @@ document.addEventListener("submit", async event => {
     } else if (form.id === "editor-form") {
       form.querySelector(".error").textContent = "";
       await editorAction(data);
-      editor.close();
+    editor.close();
     } else if (form.id === "workspace-form") {
       form.querySelector(".error").textContent = "";
       await api("workspace", "PUT", data);
@@ -858,9 +896,9 @@ document.addEventListener("change", event => {
 });
 
 window.addEventListener("hashchange", navigate);
-setInterval(() => {
-  if (["dashboard", "notices", "calendar", "notifications"].includes(view.page)) syncReadOnlyPage();
-}, 30000);
+setInterval(syncReadOnlyPage, 30000);
+window.addEventListener("pagehide", stopLiveUpdates);
+window.addEventListener("pageshow", event => { if (event.persisted && model) startLiveUpdates(); });
 
 async function start() {
   try {
@@ -870,6 +908,7 @@ async function start() {
     applyWorkspace(config.workspace);
     await refresh();
     if (location.hash) navigate();
+    startLiveUpdates();
   } catch (error) {
     renderLogin(error.status === 401 ? "" : error.message);
   }

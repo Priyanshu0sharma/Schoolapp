@@ -4,11 +4,13 @@ import os
 from types import SimpleNamespace
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory
+from urllib.parse import urlsplit
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMediaType
 
 from school.server import ApiError, ROOT, SECURITY_HEADERS, run_api, school_slug
 from school.platform_control import MAX_AGE, dispatch
 from school.storage import database_url
+from school.realtime import subscription_url
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 128000
@@ -39,6 +41,10 @@ def client_address():
 @app.after_request
 def response_headers(response):
     response.headers.update(SECURITY_HEADERS)
+    if url := subscription_url():
+        host = urlsplit(url).netloc
+        if host.replace(".", "").replace("-", "").replace(":", "").isalnum():
+            response.headers["Content-Security-Policy"] += f"; connect-src 'self' wss://{host}"
     return response
 
 
@@ -100,6 +106,11 @@ def asset_file(asset):
     if asset in ASSETS or asset in {"platform.css", "platform.js"}:
         return send_from_directory(ROOT, asset, max_age=300)
     return Response(status=404)
+
+
+@app.get("/realtime-browser.js")
+def realtime_browser():
+    return send_from_directory(ROOT.parent / "public", "realtime-browser.js", max_age=300)
 
 
 @app.route("/api/<path:route>", methods=["GET", "POST", "PUT", "DELETE"])

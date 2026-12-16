@@ -1,0 +1,16 @@
+{
+  "name": "campusdesk",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "python -m flask --app app run --host 127.0.0.1 --port 5505"
+  },
+  "dependencies": {
+    "@neon/config": "^1.16.0",
+    "@neon/env": "^2.1.27",
+    "@neon/realtime": "^0.2.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
