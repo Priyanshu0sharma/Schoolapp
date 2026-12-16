@@ -364,23 +364,35 @@ def save_attendance(db, user, data):
     day = date_field(data, "day")
     if day > school_day().isoformat():
         raise ApiError(400, "Attendance cannot be recorded for a future date.")
+    if db.execute("""SELECT 1 FROM events WHERE type='Holiday' AND start<=? AND "end">=? LIMIT 1""",
+                  (day, day)).fetchone():
+        raise ApiError(400, "Attendance is closed for this school holiday.")
     entries = data.get("entries")
     if not isinstance(entries, list) or not 1 <= len(entries) <= 500:
         raise ApiError(400, "Select attendance for at least one student.")
+    seen = set()
     for entry in entries:
         if not isinstance(entry, dict):
             raise ApiError(400, "Invalid attendance entry.")
         student = accessible_student(db, user, integer(entry, "student_id"))
+        if student["id"] in seen:
+            raise ApiError(400, "Each student can appear only once in a daily register.")
+        seen.add(student["id"])
         if day < student["joined"]:
             raise ApiError(400, f"{student['name']} was not enrolled on that date.")
         status = choice(entry, "status", ("Present", "Absent", "Late", "Excused"))
         previous = db.execute("SELECT status FROM attendance WHERE student_id=? AND day=?",
                               (student["id"], day)).fetchone()
+        old_status = previous["status"] if previous else None
+        if "previous_status" in entry and entry["previous_status"] != old_status:
+            raise ApiError(409, "An attendance record changed. Reload the register and review your edits.")
+        if status == old_status:
+            continue
         db.execute("""INSERT INTO attendance VALUES(?,?,?) ON CONFLICT(student_id,day)
                       DO UPDATE SET status=excluded.status""", (student["id"], day, status))
-        if status in ("Absent", "Late") and (previous is None or previous["status"] != status):
-            notify(db, "Attendance update", f"{student['name']} was marked {status.lower()} on {day}.",
-                   "attendance", "parent", student["id"])
+        title = "Attendance corrected" if old_status is not None else "Attendance update"
+        notify(db, title, f"{student['name']} was marked {status.lower()} on {day}.",
+               "attendance", "parent", student["id"])
 
 
 def save_mark(db, user, data, record):
@@ -637,6 +649,8 @@ class Handler(BaseHTTPRequestHandler):
         if (method, path) == ("GET", "/api/portal"):
             result = portal_data(db, user)
             result.update(self.policy)
+            if not self.policy["modules"]["calendar"] and self.policy["modules"]["attendance"]:
+                result["attendance_holidays"] = rows(db, """SELECT start,"end" FROM events WHERE type='Holiday'""")
             for module, collection in (("attendance", "attendance"), ("academics", "marks"),
                                        ("notices", "notices"), ("calendar", "events"),
                                        ("notifications", "notifications")):

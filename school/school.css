@@ -205,6 +205,8 @@ button.record-link:hover strong { text-decoration: underline; }
 .record-link strong, .record-link small, .cell-sub { display: block; }
 .record-link small, .cell-sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
 .panel-footer { display: flex; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--line); }
+#attendance-form .panel-footer { gap: 8px; flex-wrap: wrap; }
+.attendance-summary { margin: 0; padding: 0 16px 12px; color: var(--muted); font-size: 14px; }
 .profile-intro { display: flex; align-items: center; gap: 13px; padding: 4px 16px 15px; }
 .profile-intro .avatar { width: 52px; height: 52px; font-size: 17px; }
 .profile-intro strong, .profile-intro small { display: block; }

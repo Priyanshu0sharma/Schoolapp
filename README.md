@@ -2,6 +2,8 @@
 
 CampusDesk gives each school its own branded workspace for student records, daily attendance, marksheets, notices and the academic calendar.
 
+The attendance register opens on the current school date (India time). Staff can select earlier dates and correct individual entries. One record is saved per student per date, with unmarked students reported separately. Calendar holidays close the register for the affected days. Parents can view a specific day and the selected month's history.
+
 ## Neon Postgres and Realtime
 
 ```powershell

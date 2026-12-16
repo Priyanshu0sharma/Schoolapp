@@ -14,6 +14,8 @@ const noticeTypes = ["Academic", "Important", "Meeting", "Holiday", "General"];
 const eventTypes = ["Holiday", "Exam", "Meeting", "Activity"];
 const audience = { all: "Everyone", teacher: "Teachers", parent: "Parents" };
 const view = { page: "dashboard", group: "", query: "", day: "", month: "", student: "", exam: "" };
+const attendanceDrafts = new Map();
+let savingAttendance = false;
 let model;
 let demo = false;
 let readOnly = false;
@@ -86,6 +88,7 @@ function flash(message) {
 
 function showError(error) {
   if (error.status === 401 && model) {
+    attendanceDrafts.clear();
     stopLiveUpdates();
     model = null;
     if (editor.open) editor.close();
@@ -96,9 +99,10 @@ function showError(error) {
 }
 
 async function refresh() {
+  const previousToday = model?.today;
   model = await api("portal");
   applyWorkspace(model.workspace);
-  view.day ||= model.today;
+  if (!view.day || view.day === previousToday) view.day = model.today;
   view.month ||= model.today.slice(0, 7) + "-01";
   app.setAttribute("aria-busy", "false");
   render();
@@ -196,12 +200,14 @@ async function syncReadOnlyPage() {
     if (JSON.stringify(next) !== JSON.stringify(current)) {
       model = next;
       applyWorkspace(model.workspace);
+      if (view.day === current.today) view.day = next.today;
       view.page = allowedPage(view.page);
       render();
     }
   } catch (error) {
     if (error.status === 401 && model === current) showError(error);
     if (error.status === 403 && model === current) {
+      attendanceDrafts.clear();
       stopLiveUpdates();
       model = null;
       renderLogin(error.message);
@@ -343,6 +349,8 @@ function dashboard() {
   const name = model.user.name.split(" ")[0];
   const published = model.marks.filter(mark => mark.published);
   const next = model.events.filter(event => event.end >= model.today);
+  const todaysRecords = model.attendance.filter(item => item.day === model.today);
+  const enrolledToday = model.students.filter(item => item.joined <= model.today).length;
   const controls = admin() && enabled("notices") ? action("New notice", "notice-edit", "plus", "primary")
     : parent() ? `<a href="#students" class="btn primary">${icon("users")} Student profile</a>`
     : enabled("attendance") && !admin() ? `<a href="#attendance" class="btn primary">${icon("attendance")} Take attendance</a>` : "";
@@ -359,7 +367,8 @@ function dashboard() {
     <div class="metrics">
       ${kpi(parent() ? "Student profile" : "Total students", parent() ? student?.class || "-" : model.students.length,
         parent() ? student?.name || "No linked student" : "Across " + new Set(model.students.map(item => item.class)).size + " classes", "users", "green", "students")}
-      ${enabled("attendance") ? kpi("Attendance rate", rate(model.attendance), "Recorded attendance", "attendance", "lime", "attendance") : ""}
+      ${enabled("attendance") ? kpi("Today's attendance", parent() ? todaysRecords[0]?.status || "Not marked" :
+        todaysRecords.length + " / " + enrolledToday, "Overall rate " + rate(model.attendance), "attendance", "lime", "attendance") : ""}
       ${enabled("academics") ? kpi("Average score", average(published), published.length + " published subject results", "academics", "lilac", "academics") : ""}
       ${enabled("notifications") ? kpi("Unread updates", unread(), "School notifications", "bell", "amber", "notifications") : ""}
     </div>
@@ -434,26 +443,74 @@ function studentsPage() {
 }
 
 function attendancePage() {
-  const students = model.students.filter(student => !view.group || view.group === student.class);
-  const entries = model.attendance.filter(item => item.day === view.day);
+  const group = view.group || model.students[0]?.class || model.classes[0];
+  const students = admin() ? model.students.filter(student => group === student.class) : model.students;
+  const entries = new Map(model.attendance.filter(item => item.day === view.day).map(item => [item.student_id, item.status]));
+  const holiday = (model.attendance_holidays || model.events).find(event =>
+    (!event.type || event.type === "Holiday") && event.start <= view.day && event.end >= view.day);
+  const editable = !parent() && !readOnly && !holiday;
   const eligible = students.filter(student => student.joined <= view.day);
+  const marked = eligible.filter(student => entries.has(student.id)).length;
+  const draft = attendanceDrafts.get(view.day);
   const body = eligible.map(student => {
-    const status = entries.find(item => item.student_id === student.id)?.status || "";
+    const status = entries.get(student.id) || "";
+    const current = draft?.get(student.id)?.status ?? status;
     return `<tr><td><div class="record-link">${avatar(student.name, student.id)}<span><strong>${safe(student.name)}</strong><small>${safe(student.admission)}</small></span></div></td>
       <td>${safe(student.class)}</td><td>${student.roll}</td><td>
-      <select name="student-${student.id}" aria-label="Attendance for ${safe(student.name)}">${options([["", "Not marked"], ...states], status)}</select></td></tr>`;
+      ${editable ? `<select name="student-${student.id}" data-original="${status}" aria-label="Attendance for ${safe(student.name)}" ${savingAttendance ? "disabled" : ""}>
+        ${options(status ? states : [["", "Not marked"], ...states], current)}</select>` : pill(status || "Not marked")}</td></tr>`;
   }).join("");
-  const history = model.attendance.filter(item => students.some(student => student.id === item.student_id))
+  const studentIds = new Set(students.map(student => student.id));
+  const historyRecords = model.attendance.filter(item => studentIds.has(item.student_id) && item.day.startsWith(view.day.slice(0, 7)));
+  const history = historyRecords
     .map(item => `<tr><td>${dateLabel(item.day)}</td><td>${safe(studentFor(item.student_id)?.name)}</td><td>${pill(item.status)}</td></tr>`).join("");
-  const controls = parent() ? "" : action("Mark all present", "all-present", "check");
-  return heading("Attendance", parent() ? "Review your child's daily attendance." : "Record daily attendance and review student history.", controls) +
-    (parent() ? "" : panel("Daily register", fullDate(view.day), `
+  const controls = !editable || !eligible.length ? "" : action("Mark unmarked present", "all-present", "check");
+  const dayControls = `<div class="row-actions">${iconButton("Previous date", "attendance-prev", "left")}
+    ${action("Today", "attendance-today")}${view.day < model.today ? iconButton("Next date", "attendance-next", "chevron") : ""}</div>`;
+  return heading("Attendance", parent() ? "Daily records for your child." : "Daily class register and monthly history.") +
+    panel(parent() ? "Daily attendance" : "Daily register", fullDate(view.day), `
       <div class="filters">${input("Date", "day", view.day, "date", `data-filter="day" max="${model.today}"`)}
-      ${select("Class", "group", [["", "All classes"], ...(admin() ? model.classes : [model.user.scope])], view.group, 'data-filter="group"')}</div>
-      <form id="attendance-form">${table(["Student", "Class", "Roll no.", "Status"], body, "No students enrolled for this date.")}
-      ${eligible.length ? '<div class="panel-footer"><button class="btn primary" type="submit">Save attendance</button></div>' : ""}</form>`)) +
-    panel("Attendance history", rate(model.attendance.filter(item => students.some(student => student.id === item.student_id))) + " attendance rate",
-      table(["Date", "Student", "Status"], history, "No attendance recorded for these students."), "", "stack-panel");
+      ${admin() ? select("Class", "group", model.classes, group, 'data-filter="group"' + (savingAttendance ? " disabled" : "")) : ""}</div>
+      ${holiday ? `<p class="attendance-summary">School holiday${holiday.title ? " &middot; " + safe(holiday.title) : ""}. The register is closed.</p>` : ""}
+      ${parent() ? `<p class="attendance-summary">${eligible.length ? pill(entries.get(eligible[0].id) || (holiday ? "Holiday" : "Not marked")) : "Not enrolled on this date."}</p>` :
+        `<p class="attendance-summary">${marked} of ${eligible.length} saved &middot; ${eligible.length - marked} unmarked
+           <span id="attendance-pending" aria-live="polite">${attendancePending(eligible, draft)}</span></p>
+         <form id="attendance-form" data-day="${view.day}">${table(["Student", "Class", "Roll no.", "Status"], body, "No students enrolled for this date.")}
+         ${editable && eligible.length ? `<div class="panel-footer">${controls}<button class="btn primary" type="submit" ${savingAttendance ? "disabled" : ""}>Save attendance</button></div>` : ""}</form>`}`, dayControls) +
+    panel("Attendance history", `${monthLabel(view.day)} / ${rate(historyRecords)} attendance rate`,
+      table(["Date", "Student", "Status"], history, "No saved records for this month."), "", "stack-panel");
+}
+
+function setAttendanceDay(day) {
+  if (savingAttendance || day > model.today) return;
+  view.day = day;
+  render();
+}
+
+function stepAttendanceDay(offset) {
+  const date = new Date(view.day + "T12:00:00Z");
+  date.setUTCDate(date.getUTCDate() + offset);
+  setAttendanceDay(date.toISOString().slice(0, 10));
+}
+
+function attendancePending(students, changes) {
+  const count = students.filter(student => changes?.has(student.id)).length;
+  return count ? ` &middot; ${count} unsaved` : "";
+}
+
+function recordAttendanceDraft(control) {
+  const day = control.form.dataset.day;
+  const student = Number(control.name.slice(8));
+  const changes = attendanceDrafts.get(day) || new Map();
+  if (control.value === control.dataset.original) changes.delete(student);
+  else changes.set(student, {
+    student_id: student, status: control.value,
+    previous_status: changes.has(student) ? changes.get(student).previous_status : control.dataset.original || null,
+  });
+  if (changes.size) attendanceDrafts.set(day, changes);
+  else attendanceDrafts.delete(day);
+  const visible = [...control.form.querySelectorAll("select")].map(item => ({ id: Number(item.name.slice(8)) }));
+  document.querySelector("#attendance-pending").innerHTML = attendancePending(visible, changes);
 }
 
 function filteredMarks() {
@@ -691,6 +748,7 @@ function passwordEditor(id) {
     if (account) flash("Password reset.");
     else {
       stopLiveUpdates();
+      attendanceDrafts.clear();
       model = null;
       renderLogin("Password changed. Sign in with your new password.");
     }
@@ -734,6 +792,7 @@ async function signIn(data) {
 
 function signOut() {
   stopLiveUpdates();
+  attendanceDrafts.clear();
   model = null;
   Object.assign(view, { page: "dashboard", group: "", query: "", day: "", month: "", student: "", exam: "" });
   history.replaceState(null, "", location.pathname);
@@ -783,8 +842,20 @@ const actions = {
   "month-today": () => { view.month = model.today.slice(0, 7) + "-01"; render(); },
   "month-prev": () => stepMonth(-1),
   "month-next": () => stepMonth(1),
+  "attendance-prev": () => stepAttendanceDay(-1),
+  "attendance-next": () => stepAttendanceDay(1),
+  "attendance-today": async () => {
+    if (savingAttendance) return;
+    await refresh();
+    setAttendanceDay(model.today);
+  },
   "all-present": () => {
-    for (const control of document.querySelectorAll("#attendance-form select")) control.value = "Present";
+    if (savingAttendance) return;
+    for (const control of document.querySelectorAll("#attendance-form select")) {
+      if (control.value) continue;
+      control.value = "Present";
+      recordAttendanceDraft(control);
+    }
   },
   read: async id => { await api("notifications/read", "POST", { id: Number(id) }); await refresh(); },
   "read-all": async () => { await api("notifications/read", "POST"); await refresh(); },
@@ -831,18 +902,41 @@ document.addEventListener("submit", async event => {
     } else if (form.id === "editor-form") {
       form.querySelector(".error").textContent = "";
       await editorAction(data);
-    editor.close();
+      editor.close();
     } else if (form.id === "workspace-form") {
       form.querySelector(".error").textContent = "";
       await api("workspace", "PUT", data);
       await refresh();
       flash("School settings saved.");
     } else if (form.id === "attendance-form") {
-      const entries = Object.entries(data).filter(([, status]) => status)
-        .map(([name, status]) => ({ student_id: Number(name.slice(8)), status }));
-      await api("attendance", "POST", { day: view.day, entries });
-      await refresh();
-      flash("Attendance saved.");
+      if (savingAttendance || readOnly) return;
+      const day = form.dataset.day;
+      const changes = attendanceDrafts.get(day);
+      const entries = [...form.querySelectorAll("select")].map(control => changes?.get(Number(control.name.slice(8))))
+        .filter(Boolean);
+      if (!entries.length) return flash("No attendance changes to save.");
+      savingAttendance = true;
+      for (const control of form.querySelectorAll("select")) control.disabled = true;
+      try {
+        await api("attendance", "POST", { day, entries });
+        for (const entry of entries) changes.delete(entry.student_id);
+        if (!changes.size) attendanceDrafts.delete(day);
+        await refresh();
+        flash("Attendance saved for " + dateLabel(day) + ".");
+      } catch (error) {
+        if (error.status === 409) {
+          await refresh();
+          const saved = new Map(model.attendance.filter(item => item.day === day).map(item => [item.student_id, item.status]));
+          for (const entry of entries) {
+            if ((saved.get(entry.student_id) || null) !== entry.previous_status) changes.delete(entry.student_id);
+          }
+          if (!changes.size) attendanceDrafts.delete(day);
+          flash("Register refreshed. Conflicting edits were cleared. Review the saved records before trying again.");
+        } else throw error;
+      } finally {
+        savingAttendance = false;
+        if (view.page === "attendance" && model) render();
+      }
     }
   } catch (error) {
     if (["editor-form", "workspace-form"].includes(form.id) && error.status !== 401) form.querySelector(".error").textContent = error.message;
@@ -861,6 +955,9 @@ document.addEventListener("input", event => {
 });
 
 document.addEventListener("change", event => {
+  if (event.target.form?.id === "attendance-form" && event.target.matches("select")) {
+    recordAttendanceDraft(event.target);
+  }
   if (event.target.id === "logo-file") {
     const file = event.target.files[0];
     if (!file) return;
@@ -880,7 +977,7 @@ document.addEventListener("change", event => {
   }
   const field = event.target.dataset.filter;
   if (field && field !== "query") {
-    if (field === "day" && (!event.target.value || event.target.value > model.today)) {
+    if (field === "day" && (!event.target.value || savingAttendance || event.target.value > model.today)) {
       event.target.value = view.day;
       return;
     }

@@ -4,6 +4,7 @@ import json
 import tempfile
 import threading
 import unittest
+from datetime import date, timedelta
 from http.client import HTTPConnection
 from pathlib import Path
 from unittest.mock import patch
@@ -71,13 +72,36 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("accounts", family)
         today = snapshot["today"]
 
-        attendance = {"day": today, "entries": [{"student_id": 1, "status": "Late"}]}
+        attendance = {"day": today, "entries": [{"student_id": 1, "status": "Late", "previous_status": None}]}
         self.request("POST", "attendance", attendance, parent, 403)
         invalid = {"day": today, "entries": attendance["entries"] + [{"student_id": 5, "status": "Present"}]}
         self.request("POST", "attendance", invalid, teacher, 404)
         self.assertFalse(any(row["day"] == today for row in self.portal(parent)["attendance"]))
         self.request("POST", "attendance", attendance, teacher)
         self.assertEqual("Late", self.portal(parent)["attendance"][0]["status"])
+
+        yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+        original = next((row["status"] for row in family["attendance"] if row["day"] == yesterday), None)
+        self.request("POST", "attendance", {"day": yesterday, "entries": [
+            {"student_id": 1, "status": "Absent", "previous_status": original},
+        ]}, teacher)
+        self.request("POST", "attendance", {"day": today, "entries": [
+            {"student_id": 2, "status": "Present", "previous_status": None},
+            {"student_id": 1, "status": "Absent", "previous_status": None},
+        ]}, teacher, 409)
+        self.assertFalse(any(row["student_id"] == 2 and row["day"] == today
+                             for row in self.portal(teacher)["attendance"]))
+        duplicate = {"day": today, "entries": [{"student_id": 1, "status": "Excused"}] * 2}
+        self.request("POST", "attendance", duplicate, teacher, 400)
+        tomorrow = (date.fromisoformat(today) + timedelta(days=1)).isoformat()
+        self.request("POST", "attendance", {**attendance, "day": tomorrow}, teacher, 400)
+        correction = {"day": today, "entries": [{"student_id": 1, "status": "Present", "previous_status": "Late"}]}
+        self.request("POST", "attendance", correction, teacher)
+        attendance_snapshot = self.portal(parent)
+        relevant = [row for row in attendance_snapshot["attendance"] if row["day"] in (today, yesterday)]
+        self.assertEqual([(today, "Present"), (yesterday, "Absent")], [(row["day"], row["status"]) for row in relevant])
+        self.assertTrue(any(item["title"] == "Attendance corrected" and today in item["details"]
+                            for item in attendance_snapshot["notifications"]))
 
         mark = {
             "student_id": 1, "exam": "Practice quiz", "subject": "Science", "score": 17,
@@ -97,6 +121,9 @@ class PortalTest(unittest.TestCase):
                     "location": "Campus", "details": "School closed for the full day."}
         self.request("POST", "events", calendar, teacher, 403)
         self.request("POST", "events", calendar, admin)
+        self.request("POST", "attendance", {"day": today, "entries": [
+            {"student_id": 2, "status": "Present", "previous_status": None},
+        ]}, teacher, 400)
         event = next(item for item in self.portal(parent)["events"] if item["title"] == calendar["title"])
         self.request("PUT", f"events/{event['id']}", {**calendar, "details": "School and office closed."}, admin)
         self.assertTrue(any(item["details"] == "School and office closed." for item in self.portal(teacher)["events"]))
