@@ -29,3 +29,7 @@ yarn-error.log*
 node_modules/
 .npm/
 .eslintcache
+.review-deploy/
+.neon
+public/realtime-browser.js
+school/generated/

@@ -1,0 +1,79 @@
+"""Exercise the running Flask app against an isolated, disposable Neon schema."""
+
+import argparse
+import json
+import secrets
+import subprocess
+from contextlib import closing
+from threading import Thread
+from urllib.request import Request, urlopen
+
+from psycopg import sql
+from werkzeug.serving import make_server
+
+from app import app
+from school.server import initialize
+from school.storage import Postgres, database_url
+
+
+def smoke(require_realtime=False):
+    if not database_url():
+        raise SystemExit("DATABASE_URL is required.")
+    slug = "smoke-" + secrets.token_hex(8)
+    schema = "school_" + slug.replace("-", "_")
+    email, password = "smoke@example.com", secrets.token_urlsafe(24)
+    http = make_server("127.0.0.1", 0, app)
+    worker = Thread(target=http.serve_forever, daemon=True)
+    worker.start()
+
+    def call(route, data=None, cookie=""):
+        url = f"http://127.0.0.1:{http.server_port}/api/s/{slug}/{route}"
+        body = json.dumps(data).encode() if data is not None else None
+        headers = {"Content-Type": "application/json", "X-School-Request": "1", "Cookie": cookie}
+        with urlopen(Request(url, data=body, headers=headers), timeout=20) as response:
+            token = response.headers.get("Set-Cookie", "").split(";", 1)[0]
+            return json.load(response), token
+
+    try:
+        initialize(False, slug, "Neon Smoke Test", credentials=("Test Administrator", email, password))
+        _, cookie = call("login", {"email": email, "password": password})
+        print("Flask + Neon Postgres: login HTTP 200")
+        portal, _ = call("portal", cookie=cookie)
+        call("students", {
+            "admission": "SMOKE-1", "name": "Test Student", "class": "7-A", "roll": 1,
+            "dob": "2014-01-01", "guardian": "Test Guardian", "email": "guardian@example.com",
+            "phone": "0000000000", "joined": portal["today"],
+        }, cookie)
+        portal, _ = call("portal", cookie=cookie)
+        student = portal["students"][0]["id"]
+        call("attendance", {"day": portal["today"], "entries": [{"student_id": student, "status": "Present"}]}, cookie)
+        portal, _ = call("portal", cookie=cookie)
+        if not any(row["student_id"] == student and row["status"] == "Present" for row in portal["attendance"]):
+            raise RuntimeError("Attendance was not persisted.")
+        print("Flask + Neon Postgres: student and attendance persisted across HTTP requests")
+        live, _ = call("live/notifications", cookie=cookie)
+        if live["subscription"]:
+            subprocess.run(
+                ["node", "school/realtime-smoke.mjs"],
+                input=json.dumps({
+                    "subscription": live["subscription"], "cookie": cookie,
+                    "noticesUrl": f"http://127.0.0.1:{http.server_port}/api/s/{slug}/notices",
+                }),
+                text=True, check=True, timeout=45,
+            )
+        elif require_realtime:
+            raise RuntimeError("Neon Realtime is not configured or the app did not issue a subscription.")
+        else:
+            print("Flask + Neon Realtime: service variables unavailable (WebSocket not tested)")
+    finally:
+        http.shutdown()
+        worker.join()
+        http.server_close()
+        with closing(Postgres(database_url())) as db, db:
+            db.connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-realtime", action="store_true")
+    smoke(parser.parse_args().require_realtime)

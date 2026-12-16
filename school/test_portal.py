@@ -6,6 +6,7 @@ import threading
 import unittest
 from http.client import HTTPConnection
 from pathlib import Path
+from unittest.mock import patch
 
 import server
 
@@ -13,6 +14,9 @@ import server
 class PortalTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        environment = patch.dict("os.environ", {"DATABASE_URL": "", "POSTGRES_URL": "", "VERCEL": ""})
+        environment.start()
+        cls.addClassCleanup(environment.stop)
         cls.folder = tempfile.TemporaryDirectory(dir=server.ROOT)
         cls.original_db = server.DB
         server.DB = Path(cls.folder.name) / "test.sqlite3"

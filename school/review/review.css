@@ -1,0 +1,101 @@
+:root {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  background: #f5f7f7;
+  color: #172b26;
+  --green: #20563f;
+  --muted: #50645b;
+  --line: #dce5df;
+  --white: #fff;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid #ad620b; outline-offset: 3px; }
+[hidden] { display: none !important; }
+.icon { width: 19px; height: 19px; flex: none; vertical-align: middle; }
+.skip { position: absolute; left: 10px; top: -65px; background: white; padding: 8px; z-index: 3; }
+.skip:focus { top: 6px; }
+.top, main, footer { width: min(1160px, calc(100% - 44px)); margin: auto; }
+.top, .top-actions, .brand, .heading, .panel-head, .row, .controls { display: flex; align-items: center; gap: 12px; }
+.top { justify-content: space-between; min-height: 70px; }
+.brand { font-weight: 770; font-size: 19px; text-decoration: none; }
+.brand-mark { display: grid; place-items: center; width: 36px; height: 36px; background: #214b3b; color: white; border-radius: 7px; }
+.preview-label { color: var(--muted); font-size: 14px; }
+.hero {
+  position: relative; isolation: isolate; overflow: hidden; min-height: 210px; background: #153a30; color: #fff;
+  display: flex; align-items: center; border-radius: 8px; margin-bottom: 18px;
+}
+.hero::before {
+  content: ""; position: absolute; inset: 0 0 0 32%; z-index: -1;
+  background: linear-gradient(90deg, #153a30, #153a3050 56%, #153a3018), url("/campus.png") center 48% / cover;
+}
+.hero-copy { padding: 27px 32px; max-width: 650px; }
+.eyebrow { margin: 0 0 8px; color: #c9ecbb; font-weight: 720; font-size: 13px; }
+h1, h2, h3, p { margin-top: 0; }
+h1 { margin-bottom: 8px; font-size: 39px; line-height: 1.08; }
+.hero p:last-child { color: #f0f7f1; margin: 0; max-width: 410px; }
+.role-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #e9efeb; border: 1px solid var(--line); border-radius: 8px; padding: 4px; gap: 4px; }
+.role-tabs button { display: flex; justify-content: center; align-items: center; gap: 8px; min-height: 46px; color: var(--muted); font-weight: 690; border: 1px solid transparent; border-radius: 6px; background: transparent; padding: 6px 4px; }
+.role-tabs button[aria-current="true"] { color: var(--green); background: #fff; border-color: #d3e3d9; }
+.demo-label { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 16px 0; font-size: 14px; color: var(--muted); }
+.demo-label span, .status { background: #fff0d7; color: #7b4b10; border-radius: 5px; padding: 3px 7px; font-weight: 680; }
+.demo-label p { margin: 0; }
+.heading { justify-content: space-between; flex-wrap: wrap; margin-bottom: 13px; }
+.heading h2 { font-size: 26px; margin-bottom: 2px; }
+.heading p, .muted { color: var(--muted); margin: 0; }
+.button { min-height: 42px; display: inline-flex; justify-content: center; align-items: center; gap: 7px; text-align: center; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: white; font-weight: 680; color: var(--green); }
+.button:hover { background: #eaf2ed; }
+.button.primary { background: var(--green); color: white; border-color: var(--green); }
+.button.primary:hover { background: #153a30; }
+.quiet { background: transparent; }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 13px; }
+.stats article, .panel { min-width: 0; background: var(--white); border: 1px solid var(--line); border-radius: 8px; }
+.stats article { display: grid; gap: 5px; padding: 13px 15px; overflow-wrap: anywhere; }
+.stats strong { font-size: 25px; }
+.stats span, small { color: var(--muted); }
+.stats .icon { color: var(--green); }
+.grid { display: grid; grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); gap: 13px; align-items: start; }
+.panel-head { justify-content: space-between; padding: 14px; }
+.panel-head h3 { font-size: 17px; margin: 0; }
+.panel-body { padding: 0 14px 14px; }
+.list { margin: 0; padding: 0; list-style: none; }
+.row { justify-content: space-between; border-top: 1px solid var(--line); min-height: 54px; padding: 9px 0; overflow-wrap: anywhere; }
+.row small { display: block; margin-top: 3px; }
+.row > :first-child { min-width: 0; }
+.row > :last-child:not(:first-child) { flex: none; }
+.selected-school { font-weight: 750; color: var(--green); border-color: #93b7a1; }
+.status { font-size: 13px; }
+.status.green { background: #e2f2e6; color: #24573a; }
+.status.red { background: #fae7e3; color: #8b332a; }
+.controls { flex-wrap: wrap; justify-content: flex-start; padding-top: 10px; }
+label { display: grid; gap: 4px; font-size: 14px; font-weight: 670; }
+input, select, textarea { min-width: 0; min-height: 42px; max-width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid #c9dbd0; color: #182b22; background: white; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 42px; }
+.check input { min-height: 0; width: 19px; height: 19px; accent-color: var(--green); }
+.side-panels { display: grid; gap: 13px; }
+.notice-form { display: grid; gap: 9px; }
+.notice-form .button { justify-self: start; }
+.school-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 13px; }
+.data-note { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
+footer { display: flex; justify-content: space-between; gap: 10px; padding: 18px 0; margin-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+.toast { position: fixed; right: 15px; bottom: 15px; padding: 10px 13px; border-radius: 6px; background: #183e31; color: white; max-width: calc(100% - 30px); }
+@media (max-width: 650px) {
+  .top, main, footer { width: calc(100% - 24px); }
+  .top { min-height: 61px; }
+  .preview-label { display: none; }
+  .hero { min-height: 177px; }
+  .hero::before { left: 17%; background-image: linear-gradient(90deg, #153a30, #153a3088), url("/campus.png"); }
+  .hero-copy { padding: 18px; }
+  h1 { font-size: 30px; }
+  .role-tabs button { font-size: 13px; flex-direction: column; gap: 3px; min-height: 53px; }
+  .heading h2 { font-size: 22px; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .stats { gap: 6px; }
+  .stats article { padding: 8px; }
+  .stats strong { font-size: 19px; }
+  .stats span { font-size: 13px; }
+  footer { flex-direction: column; }
+}

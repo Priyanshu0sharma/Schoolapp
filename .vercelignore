@@ -4,3 +4,7 @@
 .env*
 .venv
 school/test_*.py
+.review-deploy/
+.neon
+smoke_neon.py
+school/realtime-smoke.mjs

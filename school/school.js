@@ -86,6 +86,7 @@ function flash(message) {
 
 function showError(error) {
   if (error.status === 401 && model) {
+    stopLiveUpdates();
     model = null;
     if (editor.open) editor.close();
     renderLogin("Your session ended. Please sign in again.");
@@ -101,6 +102,37 @@ async function refresh() {
   view.month ||= model.today.slice(0, 7) + "-01";
   app.setAttribute("aria-busy", "false");
   render();
+}
+
+let stopLive;
+let liveStart = 0;
+
+function stopLiveUpdates() {
+  liveStart++;
+  stopLive?.();
+  stopLive = undefined;
+}
+
+async function startLiveUpdates() {
+  stopLiveUpdates();
+  const generation = liveStart;
+  try {
+    const initial = (await api("live/notifications")).subscription;
+    if (!initial || generation !== liveStart || !model) return;
+    const { watchNotifications } = await import("/realtime-browser.js");
+    if (generation !== liveStart || !model) return;
+    let first = initial;
+    stopLive = watchNotifications(async () => {
+      if (first) {
+        const subscription = first;
+        first = undefined;
+        return subscription;
+      }
+      return (await api("live/notifications")).subscription;
+    }, syncReadOnlyPage);
+  } catch {
+    // The existing refresh loop continues if Realtime is unavailable.
+  }
 }
 
 function renderLogin(message = "") {
@@ -131,8 +163,13 @@ function renderLogin(message = "") {
     </main>`;
 }
 
+function enabled(page) {
+  return model.modules?.[page] !== false;
+}
+
 function allowedPage(page) {
-  return Object.hasOwn(sections, page) && (!["accounts", "settings"].includes(page) || admin()) ? page : "dashboard";
+  return Object.hasOwn(sections, page) && enabled(page) &&
+    (!["accounts", "settings"].includes(page) || admin()) ? page : "dashboard";
 }
 
 function navigate() {
@@ -150,21 +187,30 @@ function navigate() {
 async function syncReadOnlyPage() {
   const current = model;
   const page = view.page;
-  if (!current || editor.open || document.hidden) return;
+  const readOnlyPage = ["dashboard", "notices", "calendar", "notifications"].includes(page) ||
+    (current?.user.role === "parent" && ["attendance", "academics"].includes(page));
+  if (!current || !readOnlyPage || editor.open || document.hidden) return;
   try {
     const next = await api("portal");
     if (model !== current || editor.open || view.page !== page || document.hidden) return;
     if (JSON.stringify(next) !== JSON.stringify(current)) {
       model = next;
       applyWorkspace(model.workspace);
+      view.page = allowedPage(view.page);
       render();
     }
   } catch (error) {
     if (error.status === 401 && model === current) showError(error);
+    if (error.status === 403 && model === current) {
+      stopLiveUpdates();
+      model = null;
+      renderLogin(error.message);
+    }
   }
 }
 
 function navItem(key) {
+  if (!enabled(key)) return "";
   const [label, glyph] = sections[key];
   return `<a href="#${key}" class="nav-link ${view.page === key ? "active" : ""}" ${view.page === key ? 'aria-current="page"' : ""}>
     ${icon(glyph)}<span>${key === "students" && parent() ? "My Child" : label}</span>
@@ -205,7 +251,7 @@ function render() {
             <span>School Portal</span>${icon("chevron")}<strong>${parent() && view.page === "students" ? "My Child" : title}</strong>
           </div>
           <div class="top-actions">
-            <a class="icon-btn top-bell" href="#notifications" aria-label="Notifications, ${unread()} unread" title="Notifications">${icon("bell")}${unread() ? "<i></i>" : ""}</a>
+            ${enabled("notifications") ? `<a class="icon-btn top-bell" href="#notifications" aria-label="Notifications, ${unread()} unread" title="Notifications">${icon("bell")}${unread() ? "<i></i>" : ""}</a>` : ""}
             <button type="button" class="account-button" data-action="password" title="Account settings" aria-label="Account settings">
               ${avatar(user.name)}<span><strong>${safe(user.name)}</strong><small>${roles[user.role]}</small></span>${icon("down")}
             </button>
@@ -215,7 +261,7 @@ function render() {
       </div>
       <nav class="mobile-tabs" aria-label="Quick navigation">
         ${[["dashboard", "Home"], [parent() ? "students" : "attendance", parent() ? "My Child" : "Attendance"],
-          ["academics", "Marks"], ["calendar", "Calendar"]].map(([key, label]) =>
+          ["academics", "Marks"], ["calendar", "Calendar"]].filter(([key]) => enabled(key)).map(([key, label]) =>
           `<a href="#${key}" ${view.page === key ? 'aria-current="page"' : ""}>${icon(sections[key][1])}<span>${label}</span></a>`).join("")}
         <button type="button" data-action="menu" aria-expanded="false" aria-controls="sidebar">${icon("menu")}<span>More</span></button>
       </nav>
@@ -297,9 +343,9 @@ function dashboard() {
   const name = model.user.name.split(" ")[0];
   const published = model.marks.filter(mark => mark.published);
   const next = model.events.filter(event => event.end >= model.today);
-  const controls = admin() ? action("New notice", "notice-edit", "plus", "primary")
+  const controls = admin() && enabled("notices") ? action("New notice", "notice-edit", "plus", "primary")
     : parent() ? `<a href="#students" class="btn primary">${icon("users")} Student profile</a>`
-    : `<a href="#attendance" class="btn primary">${icon("attendance")} Take attendance</a>`;
+    : enabled("attendance") && !admin() ? `<a href="#attendance" class="btn primary">${icon("attendance")} Take attendance</a>` : "";
   return heading("Overview", parent() ? "Your child's school activity at a glance." : "Your school at a glance.", controls) + `
     <section class="welcome">
       <div class="welcome-copy">
@@ -307,21 +353,21 @@ function dashboard() {
         <h2>Welcome, ${safe(name)}.</h2>
         <p>${parent() && student ? "See " + safe(student.name.split(" ")[0]) + "’s attendance, results and school updates." :
           "Keep up with attendance, academic progress and school announcements."}</p>
-        <a href="#calendar">View academic calendar ${icon("arrow")}</a>
+        ${enabled("calendar") ? `<a href="#calendar">View academic calendar ${icon("arrow")}</a>` : ""}
       </div>
     </section>
     <div class="metrics">
       ${kpi(parent() ? "Student profile" : "Total students", parent() ? student?.class || "-" : model.students.length,
         parent() ? student?.name || "No linked student" : "Across " + new Set(model.students.map(item => item.class)).size + " classes", "users", "green", "students")}
-      ${kpi("Attendance rate", rate(model.attendance), "Recorded attendance", "attendance", "lime", "attendance")}
-      ${kpi("Average score", average(published), published.length + " published subject results", "academics", "lilac", "academics")}
-      ${kpi("Unread updates", unread(), "School notifications", "bell", "amber", "notifications")}
+      ${enabled("attendance") ? kpi("Attendance rate", rate(model.attendance), "Recorded attendance", "attendance", "lime", "attendance") : ""}
+      ${enabled("academics") ? kpi("Average score", average(published), published.length + " published subject results", "academics", "lilac", "academics") : ""}
+      ${enabled("notifications") ? kpi("Unread updates", unread(), "School notifications", "bell", "amber", "notifications") : ""}
     </div>
     <div class="dashboard-grid">
-      ${panel("Attendance overview", "Last 10 recorded school days", attendanceChart(), pageLink("attendance", "View attendance"), "chart-panel")}
-      ${panel("Upcoming events", "", eventList(next.slice(0, 3)), pageLink("calendar", "View calendar"))}
+      ${enabled("attendance") ? panel("Attendance overview", "Last 10 recorded school days", attendanceChart(), pageLink("attendance", "View attendance"), "chart-panel") : ""}
+      ${enabled("calendar") ? panel("Upcoming events", "", eventList(next.slice(0, 3)), pageLink("calendar", "View calendar")) : ""}
     </div>
-    ${panel("Notice board", "Latest school announcements", noticeList(model.notices.slice(0, 3)), pageLink("notices", "All notices"), "dashboard-notices")}`;
+    ${enabled("notices") ? panel("Notice board", "Latest school announcements", noticeList(model.notices.slice(0, 3)), pageLink("notices", "All notices"), "dashboard-notices") : ""}`;
 }
 
 function options(items, value) {
@@ -376,7 +422,7 @@ function profile(student) {
 
 function studentsPage() {
   if (parent()) return heading("My Child", "Student and guardian details.") +
-    panel("Student profile", "", profile(model.students[0]), pageLink("academics", "View marksheet"));
+    panel("Student profile", "", profile(model.students[0]), enabled("academics") ? pageLink("academics", "View marksheet") : "");
   const classes = [["", "All classes"], ...(admin() ? model.classes : [model.user.scope])];
   return heading("Students", "Find student records, class details and guardian contacts.",
     admin() ? action("Add student", "student-edit", "plus", "primary") : "") +
@@ -644,6 +690,7 @@ function passwordEditor(id) {
     await api(account ? "accounts/" + id + "/password" : "password", "POST", data);
     if (account) flash("Password reset.");
     else {
+      stopLiveUpdates();
       model = null;
       renderLogin("Password changed. Sign in with your new password.");
     }
@@ -679,12 +726,14 @@ async function signIn(data) {
     await api("login", "POST", data);
     await refresh();
     if (location.hash) navigate();
+    startLiveUpdates();
   } catch (error) {
     document.querySelector("#login-error").textContent = error.message;
   }
 }
 
 function signOut() {
+  stopLiveUpdates();
   model = null;
   Object.assign(view, { page: "dashboard", group: "", query: "", day: "", month: "", student: "", exam: "" });
   history.replaceState(null, "", location.pathname);
@@ -782,7 +831,7 @@ document.addEventListener("submit", async event => {
     } else if (form.id === "editor-form") {
       form.querySelector(".error").textContent = "";
       await editorAction(data);
-      editor.close();
+    editor.close();
     } else if (form.id === "workspace-form") {
       form.querySelector(".error").textContent = "";
       await api("workspace", "PUT", data);
@@ -847,9 +896,9 @@ document.addEventListener("change", event => {
 });
 
 window.addEventListener("hashchange", navigate);
-setInterval(() => {
-  if (["dashboard", "notices", "calendar", "notifications"].includes(view.page)) syncReadOnlyPage();
-}, 30000);
+setInterval(syncReadOnlyPage, 30000);
+window.addEventListener("pagehide", stopLiveUpdates);
+window.addEventListener("pageshow", event => { if (event.persisted && model) startLiveUpdates(); });
 
 async function start() {
   try {
@@ -859,6 +908,7 @@ async function start() {
     applyWorkspace(config.workspace);
     await refresh();
     if (location.hash) navigate();
+    startLiveUpdates();
   } catch (error) {
     renderLogin(error.status === 401 ? "" : error.message);
   }
