@@ -69,6 +69,8 @@ Open [the local demo](http://127.0.0.1:5501/). The sign-in page has demo shortcu
 2. Connect a Postgres database from the Vercel Marketplace, for example Neon. Set **DATABASE_URL** in Vercel to the pooled TLS connection string. The database role needs permission to create schemas when provisioning. Give previews and production separate databases if both will be used. The server also recognizes **POSTGRES_URL**.
 3. Before opening the deployment, provision its workspaces from a trusted terminal with the connection string for that same database. Keep connection strings and passwords out of Git and screenshots.
 
+The generated Realtime browser asset is committed so Git-based Flask deployments can serve it even when they snapshot static files before the custom build. If you change the browser integration or SDK dependency, run `npm run build` and commit the updated asset.
+
 **Review deployment with fictional records**
 
 ```powershell

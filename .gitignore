@@ -31,5 +31,4 @@ node_modules/
 .eslintcache
 .review-deploy/
 .neon
-public/realtime-browser.js
 school/generated/

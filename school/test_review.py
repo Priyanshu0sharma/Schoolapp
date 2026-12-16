@@ -33,3 +33,6 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(client.get("/").location, "/review/")
             with client.get("/review/") as response:
                 self.assertEqual(response.status_code, 200)
+            admin = client.get("/api/platform/overview")
+            self.assertEqual(admin.status_code, 503)
+            self.assertIn("Database setup is pending", admin.json["error"])

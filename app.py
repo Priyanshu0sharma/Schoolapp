@@ -38,6 +38,11 @@ def client_address():
     return request.remote_addr or "unknown"
 
 
+def require_deployed_database():
+    if os.environ.get("VERCEL") and not database_url():
+        raise ApiError(503, "Database setup is pending. Contact your platform administrator.")
+
+
 @app.after_request
 def response_headers(response):
     response.headers.update(SECURITY_HEADERS)
@@ -82,6 +87,7 @@ def platform_admin():
 @app.route("/api/platform/<path:route>", methods=["GET", "POST", "PUT"])
 def platform_api(route):
     try:
+        require_deployed_database()
         result, token = dispatch(request.method, route, request_data(),
                                  request.cookies.get(PLATFORM_COOKIE, ""), client_address())
         response = jsonify(result)
@@ -125,6 +131,7 @@ def api(route, slug=None):
         read_only = demo and bool(os.environ.get("VERCEL"))
         if read_only and request.method != "GET" and route not in ("login", "logout"):
             raise ApiError(403, "This shared demo is read-only. Use a school workspace to save changes.")
+        require_deployed_database()
         context = SimpleNamespace(command=request.method, headers=request.headers,
                                   client_address=(client_address(),), server=SimpleNamespace(demo=demo))
         result, cookie = run_api(context, "/api/" + route, data, slug)
