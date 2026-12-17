@@ -1,19 +1,22 @@
 const app = document.querySelector("#app");
 const editor = document.querySelector("#editor");
 const toast = document.querySelector("#toast");
-const roles = { admin: "Administrator", teacher: "Teacher", parent: "Parent" };
+const roles = { admin: "Administrator", principal: "Principal", vice_principal: "Vice Principal",
+  teacher: "Teacher", accountant: "Accountant", parent: "Parent" };
 const sections = {
   dashboard: ["Overview", "dashboard"], students: ["Students", "users"],
   attendance: ["Attendance", "attendance"], academics: ["Academics", "academics"],
   notices: ["Notice Board", "notices"], calendar: ["Academic Calendar", "calendar"],
   notifications: ["Notifications", "bell"], accounts: ["User Accounts", "settings"],
   settings: ["School Settings", "school"],
+  admissions: ["Admissions", "users"], fees: ["Fees", "book"],
+  homework: ["Homework", "book"], timetable: ["Timetable", "calendar"],
 };
 const states = ["Present", "Absent", "Late", "Excused"];
 const noticeTypes = ["Academic", "Important", "Meeting", "Holiday", "General"];
 const eventTypes = ["Holiday", "Exam", "Meeting", "Activity"];
 const audience = { all: "Everyone", teacher: "Teachers", parent: "Parents" };
-const view = { page: "dashboard", group: "", query: "", day: "", month: "", student: "", exam: "" };
+const view = { page: "dashboard", group: "", query: "", day: "", month: "", student: "", exam: "", year: "", child: "" };
 const attendanceDrafts = new Map();
 let savingAttendance = false;
 let model;
@@ -37,7 +40,14 @@ const monthLabel = date => how(date, { month: "long", year: "numeric" });
 const initials = name => safe(name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase());
 const parent = () => model.user.role === "parent";
 const admin = () => model.user.role === "admin";
+const leadership = () => ["admin", "principal", "vice_principal"].includes(model.user.role);
+const finance = () => leadership() || model.user.role === "accountant";
 const studentFor = id => model.students.find(student => student.id === Number(id));
+const selectedChild = () => studentFor(view.child) || model.students[0];
+const viewing = record => !parent() || record.student_id === selectedChild()?.id;
+const placementAt = (student, day) => model.placements.find(item => item.student_id === student.id && item.effective_on <= day);
+const yearOf = day => Number(day.slice(0, 4)) - (day.slice(5, 7) < "04" ? 1 : 0);
+const yearLabel = year => year + " - " + (Number(year) + 1);
 const rangeLabel = event => event.start === event.end ? dateLabel(event.start)
   : dateLabel(event.start) + " - " + dateLabel(event.end);
 const unread = () => model.notifications.filter(item => !item.read).length;
@@ -169,6 +179,9 @@ function renderLogin(message = "", unavailable = false) {
 }
 
 function enabled(page) {
+  if (page === "admissions" && !leadership()) return false;
+  if (page === "fees" && !finance() && !parent()) return false;
+  if (model.user.role === "accountant" && ["students", "attendance", "academics", "homework", "timetable"].includes(page)) return false;
   return model.modules?.[page] !== false;
 }
 
@@ -193,7 +206,7 @@ async function syncReadOnlyPage() {
   const current = model;
   const page = view.page;
   const readOnlyPage = ["dashboard", "notices", "calendar", "notifications"].includes(page) ||
-    (current?.user.role === "parent" && ["attendance", "academics"].includes(page));
+    (current?.user.role === "parent" && ["attendance", "academics", "fees", "homework", "timetable"].includes(page));
   if (!current || !readOnlyPage || editor.open || document.hidden) return;
   try {
     const next = await api("portal");
@@ -231,7 +244,8 @@ function render() {
   const pages = {
     dashboard: dashboard, students: studentsPage, attendance: attendancePage, academics: academicsPage,
     notices: noticesPage, calendar: calendarPage, notifications: notificationsPage, accounts: accountsPage,
-    settings: schoolSettingsPage,
+    settings: schoolSettingsPage, admissions: admissionsPage, fees: feesPage,
+    homework: homeworkPage, timetable: timetablePage,
   };
   app.innerHTML = `
     <div class="shell">
@@ -242,8 +256,9 @@ function render() {
         <nav aria-label="School portal">
           <div class="nav-group"><p>WORKSPACE</p>
           ${["dashboard", "students", "attendance", "academics"].map(navItem).join("")}</div>
+          ${["admissions", "fees"].some(enabled) ? `<div class="nav-group"><p>SCHOOL OFFICE</p>${["admissions", "fees"].map(navItem).join("")}</div>` : ""}
           <div class="nav-group"><p>SCHOOL LIFE</p>
-          ${["notices", "calendar", "notifications"].map(navItem).join("")}</div>
+          ${["homework", "timetable", "notices", "calendar", "notifications"].map(navItem).join("")}</div>
           ${admin() ? `<div class="nav-group"><p>ADMINISTRATION</p>${navItem("accounts")}${navItem("settings")}</div>` : ""}
         </nav>
         <div class="sidebar-bottom">
@@ -255,7 +270,7 @@ function render() {
         <header class="topbar">
           <div class="breadcrumb">
             ${iconButton("Toggle navigation", "menu", "menu", 'aria-expanded="false" aria-controls="sidebar"')}
-            <span>School Portal</span>${icon("chevron")}<strong>${parent() && view.page === "students" ? "My Child" : title}</strong>
+            <span>${parent() ? "Parent Portal" : "School Portal"}</span>${icon("chevron")}<strong>${parent() && view.page === "students" ? "My Children" : title}</strong>
           </div>
           <div class="top-actions">
             ${enabled("notifications") ? `<a class="icon-btn top-bell" href="#notifications" aria-label="Notifications, ${unread()} unread" title="Notifications">${icon("bell")}${unread() ? "<i></i>" : ""}</a>` : ""}
@@ -264,10 +279,13 @@ function render() {
             </button>
           </div>
         </header>
-        <main class="content" id="main">${readOnly ? '<p class="demo-banner">Sample workspace &middot; Read-only demo</p>' : ""}${pages[view.page]()}</main>
+        <main class="content" id="main">${readOnly ? '<p class="demo-banner">Sample workspace &middot; Read-only demo</p>' : ""}
+          ${parent() && model.students.length > 1 ? `<div class="family-selector">${select("Viewing student", "child", studentChoices(), selectedChild().id, 'data-filter="child"')}</div>` : ""}
+          ${pages[view.page]()}</main>
       </div>
       <nav class="mobile-tabs" aria-label="Quick navigation">
-        ${[["dashboard", "Home"], [parent() ? "students" : "attendance", parent() ? "My Child" : "Attendance"],
+        ${[["dashboard", "Home"], [parent() ? "students" : "attendance", parent() ? "Children" : "Attendance"],
+          ["fees", "Fees"],
           ["academics", "Marks"], ["calendar", "Calendar"]].filter(([key]) => enabled(key)).map(([key, label]) =>
           `<a href="#${key}" ${view.page === key ? 'aria-current="page"' : ""}>${icon(sections[key][1])}<span>${label}</span></a>`).join("")}
         <button type="button" data-action="menu" aria-expanded="false" aria-controls="sidebar">${icon("menu")}<span>More</span></button>
@@ -303,9 +321,10 @@ function kpi(label, number, detail, glyph, tone, page) {
 }
 
 function attendanceChart() {
-  const dates = [...new Set(model.attendance.map(item => item.day))].sort().slice(-10);
+  const attendance = model.attendance.filter(viewing);
+  const dates = [...new Set(attendance.map(item => item.day))].sort().slice(-10);
   if (!dates.length) return empty("Attendance will appear here after the first register is saved.");
-  const values = dates.map(day => Number.parseFloat(rate(model.attendance.filter(item => item.day === day))));
+  const values = dates.map(day => Number.parseFloat(rate(attendance.filter(item => item.day === day))));
   const known = values.filter(Number.isFinite);
   if (!known.length) return empty("No attendance rate is available for these dates.");
   const low = Math.max(0, Math.min(85, 5 * Math.floor((Math.min(...known) - 4) / 5)));
@@ -346,13 +365,15 @@ function noticeList(items) {
 }
 
 function dashboard() {
-  const student = model.students[0];
+  const student = selectedChild();
   const name = model.user.name.split(" ")[0];
-  const published = model.marks.filter(mark => mark.published);
+  if (model.user.role === "accountant") return heading("Finance Overview", "Review recorded charges and collections.",
+    enabled("fees") ? pageLink("fees", "Open fees") : "") + (enabled("fees") ? feesSummary(model.fee_charges) : "");
+  const published = model.marks.filter(mark => mark.published && viewing(mark) && mark.academic_year === yearOf(model.today));
   const next = model.events.filter(event => event.end >= model.today);
-  const todaysRecords = model.attendance.filter(item => item.day === model.today);
+  const todaysRecords = model.attendance.filter(item => item.day === model.today && viewing(item));
   const enrolledToday = model.students.filter(item => item.joined <= model.today).length;
-  const controls = admin() && enabled("notices") ? action("New notice", "notice-edit", "plus", "primary")
+  const controls = leadership() && enabled("notices") ? action("New notice", "notice-edit", "plus", "primary")
     : parent() ? `<a href="#students" class="btn primary">${icon("users")} Student profile</a>`
     : enabled("attendance") && !admin() ? `<a href="#attendance" class="btn primary">${icon("attendance")} Take attendance</a>` : "";
   return heading("Overview", parent() ? "Your child's school activity at a glance." : "Your school at a glance.", controls) + `
@@ -369,7 +390,7 @@ function dashboard() {
       ${kpi(parent() ? "Student profile" : "Total students", parent() ? student?.class || "-" : model.students.length,
         parent() ? student?.name || "No linked student" : "Across " + new Set(model.students.map(item => item.class)).size + " classes", "users", "green", "students")}
       ${enabled("attendance") ? kpi("Today's attendance", parent() ? todaysRecords[0]?.status || "Not marked" :
-        todaysRecords.length + " / " + enrolledToday, "Overall rate " + rate(model.attendance), "attendance", "lime", "attendance") : ""}
+        todaysRecords.length + " / " + enrolledToday, "Overall rate " + rate(model.attendance.filter(viewing)), "attendance", "lime", "attendance") : ""}
       ${enabled("academics") ? kpi("Average score", average(published), published.length + " published subject results", "academics", "lilac", "academics") : ""}
       ${enabled("notifications") ? kpi("Unread updates", unread(), "School notifications", "bell", "amber", "notifications") : ""}
     </div>
@@ -413,7 +434,7 @@ function studentRows() {
         <span><strong>${safe(student.name)}</strong><small>${safe(student.admission)}</small></span></button></td>
       <td>${pill(student.class)}</td><td>${student.roll}</td><td>${safe(student.guardian)}</td>
       <td>${rate(model.attendance.filter(row => row.student_id === student.id))}</td>
-      <td><div class="row-actions">${admin() ? iconButton("Edit student", "student-edit:" + student.id, "edit") : ""}
+      <td><div class="row-actions">${leadership() ? iconButton("Edit student", "student-edit:" + student.id, "edit") : ""}
         ${iconButton("View " + student.name, "student-view:" + student.id, "chevron")}</div></td>
     </tr>`).join("") || `<tr><td colspan="6">${empty("No students match these filters.")}</td></tr>`;
 }
@@ -427,15 +448,20 @@ function profile(student) {
   };
   return `<div class="profile-intro">${avatar(student.name, student.id)}<div><strong>${safe(student.name)}</strong><small>${safe(student.admission)} &middot; Class ${safe(student.class)}</small></div></div>
     <dl class="profile-data">${Object.entries(data).map(([key, value]) => `<div><dt>${safe(key)}</dt><dd>${safe(value)}</dd></div>`).join("")}</dl>
+    ${(parent() || leadership()) ? table(["Effective date", "Class", "Roll no.", "Record"], model.placements.filter(row => row.student_id === student.id)
+      .map(row => `<tr><td>${dateLabel(row.effective_on)}</td><td>${safe(row.class)}</td><td>${row.roll}</td>
+      <td>${row.source === "baseline" ? "Starting record" : row.source === "transfer" ? "Class change" : "Enrollment"}</td></tr>`).join(""), "No class history.") : ""}
     ${!parent() && student.notes ? `<div class="profile-notes"><strong>Internal notes</strong><p>${safe(student.notes)}</p></div>` : ""}`;
 }
 
 function studentsPage() {
-  if (parent()) return heading("My Child", "Student and guardian details.") +
-    panel("Student profile", "", profile(model.students[0]), enabled("academics") ? pageLink("academics", "View marksheet") : "");
-  const classes = [["", "All classes"], ...(admin() ? model.classes : [model.user.scope])];
+  if (parent()) return heading("My Children", "Student and guardian details.") +
+    panel("Student profile", "", profile(selectedChild()), `<div class="row-actions">
+    ${enabled("attendance") ? pageLink("attendance", "View attendance") : ""}
+    ${enabled("academics") ? pageLink("academics", "View marksheet") : ""}</div>`);
+  const classes = [["", "All classes"], ...(leadership() ? model.classes : [model.user.scope])];
   return heading("Students", "Find student records, class details and guardian contacts.",
-    admin() ? action("Add student", "student-edit", "plus", "primary") : "") +
+    leadership() ? action("Add student", "student-edit", "plus", "primary") : "") +
     panel("Student directory", model.students.length + " enrolled students", `
       <div class="filters"><label class="search">${icon("search")}<input data-filter="query" aria-label="Search students" placeholder="Search name or admission number" value="${safe(view.query)}"></label>
       ${select("Class", "group", classes, view.group, 'data-filter="group"')}</div>
@@ -444,34 +470,38 @@ function studentsPage() {
 }
 
 function attendancePage() {
-  const group = view.group || model.students[0]?.class || model.classes[0];
-  const students = admin() ? model.students.filter(student => group === student.class) : model.students;
+  const classes = [...new Set([...model.classes, ...model.placements.map(item => item.class).filter(Boolean)])];
+  const group = view.group || model.students[0]?.class || classes[0];
+  const dayClass = student => placementAt(student, view.day)?.class;
+  const students = parent() ? model.students.filter(item => item.id === selectedChild()?.id)
+    : model.students.filter(item => dayClass(item) === (leadership() ? group : model.user.scope));
   const entries = new Map(model.attendance.filter(item => item.day === view.day).map(item => [item.student_id, item.status]));
   const holiday = (model.attendance_holidays || model.events).find(event =>
     (!event.type || event.type === "Holiday") && event.start <= view.day && event.end >= view.day);
   const editable = !parent() && !readOnly && !holiday;
-  const eligible = students.filter(student => student.joined <= view.day);
+  const eligible = students.filter(student => placementAt(student, view.day));
   const marked = eligible.filter(student => entries.has(student.id)).length;
   const draft = attendanceDrafts.get(view.day);
   const body = eligible.map(student => {
     const status = entries.get(student.id) || "";
     const current = draft?.get(student.id)?.status ?? status;
     return `<tr><td><div class="record-link">${avatar(student.name, student.id)}<span><strong>${safe(student.name)}</strong><small>${safe(student.admission)}</small></span></div></td>
-      <td>${safe(student.class)}</td><td>${student.roll}</td><td>
+      <td>${safe(dayClass(student))}</td><td>${placementAt(student, view.day)?.roll}</td><td>
       ${editable ? `<select name="student-${student.id}" data-original="${status}" aria-label="Attendance for ${safe(student.name)}" ${savingAttendance ? "disabled" : ""}>
         ${options(status ? states : [["", "Not marked"], ...states], current)}</select>` : pill(status || "Not marked")}</td></tr>`;
   }).join("");
-  const studentIds = new Set(students.map(student => student.id));
-  const historyRecords = model.attendance.filter(item => studentIds.has(item.student_id) && item.day.startsWith(view.day.slice(0, 7)));
+  const historyRecords = model.attendance.filter(item => item.day.startsWith(view.day.slice(0, 7)) &&
+    (parent() ? viewing(item) : placementAt(studentFor(item.student_id), item.day)?.class === (leadership() ? group : model.user.scope)));
   const history = historyRecords
     .map(item => `<tr><td>${dateLabel(item.day)}</td><td>${safe(studentFor(item.student_id)?.name)}</td><td>${pill(item.status)}</td></tr>`).join("");
   const controls = !editable || !eligible.length ? "" : action("Mark unmarked present", "all-present", "check");
   const dayControls = `<div class="row-actions">${iconButton("Previous date", "attendance-prev", "left")}
     ${action("Today", "attendance-today")}${view.day < model.today ? iconButton("Next date", "attendance-next", "chevron") : ""}</div>`;
-  return heading("Attendance", parent() ? "Daily records for your child." : "Daily class register and monthly history.") +
+  return heading("Attendance", parent() ? "Daily records for your child." : "Daily class register and monthly history.",
+    leadership() ? action("Change log", "attendance-audit", "book") : "") +
     panel(parent() ? "Daily attendance" : "Daily register", fullDate(view.day), `
       <div class="filters">${input("Date", "day", view.day, "date", `data-filter="day" max="${model.today}"`)}
-      ${admin() ? select("Class", "group", model.classes, group, 'data-filter="group"' + (savingAttendance ? " disabled" : "")) : ""}</div>
+      ${leadership() ? select("Class", "group", classes, group, 'data-filter="group"' + (savingAttendance ? " disabled" : "")) : ""}</div>
       ${holiday ? `<p class="attendance-summary">School holiday${holiday.title ? " &middot; " + safe(holiday.title) : ""}. The register is closed.</p>` : ""}
       ${parent() ? `<p class="attendance-summary">${eligible.length ? pill(entries.get(eligible[0].id) || (holiday ? "Holiday" : "Not marked")) : "Not enrolled on this date."}</p>` :
         `<p class="attendance-summary">${marked} of ${eligible.length} saved &middot; ${eligible.length - marked} unmarked
@@ -515,13 +545,16 @@ function recordAttendanceDraft(control) {
 }
 
 function filteredMarks() {
-  return model.marks.filter(mark => (!view.student || Number(view.student) === mark.student_id)
+  return model.marks.filter(mark => viewing(mark) && (!view.year || Number(view.year) === mark.academic_year)
+    && (!view.student || Number(view.student) === mark.student_id)
     && (!view.exam || view.exam === mark.exam));
 }
 
 function academicsPage() {
   const marks = filteredMarks();
-  const exams = [...new Set(model.marks.map(mark => mark.exam))];
+  const scoped = model.marks.filter(viewing);
+  const exams = [...new Set(scoped.map(mark => mark.exam))];
+  const years = [...new Set([yearOf(model.today), ...scoped.map(mark => mark.academic_year)])].sort((a, b) => b - a);
   const rows = marks.map(mark => `<tr><td><strong>${safe(mark.subject)}</strong><small class="cell-sub">${safe(mark.exam)}</small></td>
     ${parent() ? "" : `<td>${safe(studentFor(mark.student_id)?.name)}</td>`}
     <td><strong>${mark.score}</strong> / ${mark.maximum}</td>
@@ -532,17 +565,19 @@ function academicsPage() {
     parent() ? "" : action("Add marks", "mark-edit", "plus", "primary")) +
     panel("Assessment results", "Published average " + average(marks.filter(mark => mark.published)), `
       <div class="filters">
-        ${parent() ? "" : select("Student", "student", [["", "All students"], ...model.students.map(item => [item.id, item.name])], view.student, 'data-filter="student"')}
+        ${select("Academic year", "year", [["", "All years"], ...years.map(year => [year, yearLabel(year)])], view.year, 'data-filter="year"')}
+        ${parent() ? "" : select("Student", "student", [["", "All students"], ...studentChoices()], view.student, 'data-filter="student"')}
         ${select("Assessment", "exam", [["", "All assessments"], ...exams], view.exam, 'data-filter="exam"')}
       </div>
       ${table(parent() ? ["Subject", "Score", "Percentage", "Date", "Remarks"]
         : ["Subject", "Student", "Score", "Percentage", "Date", "Status", "Actions"], rows, "No assessment results match these filters.")}`,
-      marks.length ? action("Export CSV", "export-marks", "download") : "");
+      `<div class="row-actions">${marks.length ? action("Export CSV", "export-marks", "download") : ""}
+      ${marks.some(mark => mark.published) ? action("Report card", "report-card", "book") : ""}</div>`);
 }
 
 function noticesPage() {
   return heading("Notice Board", "Important information and school announcements.",
-    admin() ? action("New notice", "notice-edit", "plus", "primary") : "") +
+    leadership() ? action("New notice", "notice-edit", "plus", "primary") : "") +
     panel("School notices", "", noticeList(model.notices));
 }
 
@@ -569,7 +604,7 @@ function calendarPage() {
     </div>`;
   }).join("");
   return heading("Academic Calendar", "School holidays, assessments, meetings and activities.",
-    admin() ? action("Add event", "event-edit", "plus", "primary") : "") +
+    leadership() ? action("Add event", "event-edit", "plus", "primary") : "") +
     panel(monthLabel(view.month), "", `
       <div class="calendar-legend">${eventTypes.map(pill).join("")}</div>
       <div class="calendar-grid">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(day =>
@@ -593,11 +628,232 @@ function notificationsPage() {
 function accountsPage() {
   const rows = model.accounts.map(account => `<tr><td><div class="record-link">${avatar(account.name, account.id)}
     <span><strong>${safe(account.name)}</strong><small>${safe(account.email)}</small></span></div></td>
-    <td>${pill(roles[account.role])}</td><td>${safe(account.scope || studentFor(account.student_id)?.name || "School-wide")}</td>
-    <td>${account.role === "admin" ? "-" : action("Reset password", "reset:" + account.id, "lock")}</td></tr>`).join("");
-  return heading("User Accounts", "Manage teacher and parent access.",
+    <td>${pill(roles[account.role])}</td><td>${safe(account.scope || account.student_ids?.map(id => studentFor(id)?.name).filter(Boolean).join(", ") || "School-wide")}</td>
+    <td><div class="row-actions">${account.role === "parent" ? action("Linked children", "account-children:" + account.id, "users") : ""}
+    ${account.role === "admin" ? "-" : action("Reset password", "reset:" + account.id, "lock")}</div></td></tr>`).join("");
+  return heading("User Accounts", "Manage leadership, staff and parent access.",
     action("Create account", "account-edit", "plus", "primary")) +
     panel("Account directory", model.accounts.length + " accounts", table(["Name", "Role", "Access", "Actions"], rows, "No accounts."));
+}
+
+const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
+const money = paise => inr.format(paise / 100);
+
+function toPaise(value) {
+  if (!/^\d{1,7}(?:\.\d{1,2})?$/.test(value)) throw new Error("Enter a valid amount in rupees.");
+  const [whole, fraction = ""] = value.split(".");
+  return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+}
+
+function paidFor(charge) {
+  return model.fee_payments.filter(payment => payment.charge_id === charge.id).reduce((sum, payment) => sum + payment.amount, 0);
+}
+
+function feesSummary(charges) {
+  const billed = charges.reduce((sum, charge) => sum + charge.amount, 0);
+  const paid = charges.reduce((sum, charge) => sum + paidFor(charge), 0);
+  return `<div class="metrics fee-metrics">
+    ${kpi("Charges", money(billed), charges.length + " charges", "book", "lilac", "fees")}
+    ${kpi("Paid", money(paid), "Recorded payments", "check", "green", "fees")}
+    ${kpi("Balance", money(billed - paid), "Outstanding", "calendar", "amber", "fees")}
+  </div>`;
+}
+
+function feesPage() {
+  const charges = model.fee_charges.filter(charge => viewing(charge) && (!view.student || charge.student_id === Number(view.student)));
+  const rows = charges.map(charge => {
+    const balance = charge.amount - paidFor(charge);
+    return `<tr><td><strong>${safe(charge.description)}</strong><small class="cell-sub">${safe(studentFor(charge.student_id)?.name)}</small></td>
+      <td>${dateLabel(charge.due_on)}</td><td>${money(charge.amount)}</td><td>${money(balance)}</td>
+      <td>${pill(!balance ? "Paid" : charge.due_on < model.today ? "Overdue" : "Due")}</td>
+      ${finance() ? `<td>${balance ? action("Record payment", "fee-payment:" + charge.id, "plus") : "-"}</td>` : ""}</tr>`;
+  }).join("");
+  const chargeById = new Map(charges.map(charge => [charge.id, charge]));
+  const payments = model.fee_payments.filter(payment => chargeById.has(payment.charge_id)).map(payment => `<tr>
+    <td>${dateLabel(payment.paid_on)}</td><td>${safe(chargeById.get(payment.charge_id).description)}</td>
+    <td>${money(payment.amount)}</td><td>${safe(payment.method)}</td>
+    <td>${action("Receipt", "fee-receipt:" + payment.id, "book")}</td></tr>`).join("");
+  return heading("Fees", "Charges, balances and recorded payments.",
+    finance() ? action("New charge", "fee-new", "plus", "primary") : "") + feesSummary(charges) +
+    panel("Fee charges", "", (finance() ? `<div class="filters">${select("Student", "student", [["", "All students"], ...studentChoices()],
+      view.student, 'data-filter="student"')}</div>` : "") + table(["Charge", "Due on", "Amount", "Balance", "Status",
+      ...(finance() ? ["Actions"] : [])], rows, "No charges yet.")) +
+    panel("Payment history", "", table(["Date", "Charge", "Amount", "Method", "Receipt"], payments, "No payments recorded."), "", "stack-panel");
+}
+
+function feeEditor() {
+  if (!model.students.length) return flash("Enroll a student before adding a charge.");
+  openDialog("New fee charge", [
+    select("Student", "student_id", studentChoices(), view.student),
+    input("Charge description", "description", "", "text", "required maxlength=120"),
+    input("Due date", "due_on", model.today, "date", "required"),
+    input("Amount (INR)", "amount", "", "number", "required min=0.01 max=1000000 step=0.01"),
+  ].join(""), "", data => saveEditor("fees", null, "Fee charge created.")({ ...data, amount: toPaise(data.amount) }));
+}
+
+function paymentEditor(id) {
+  const charge = model.fee_charges.find(item => item.id === id);
+  if (!charge) return;
+  const balance = (charge.amount - paidFor(charge)) / 100;
+  openDialog("Record payment", [
+    input("Amount (INR)", "amount", balance, "number", `required min=0.01 max="${balance}" step=0.01`),
+    input("Payment date", "paid_on", model.today, "date", `required max="${model.today}"`),
+    select("Payment method", "method", ["Cash", "UPI", "Bank transfer", "Cheque"], "Cash"),
+    input("Transaction reference (required except cash)", "reference", "", "text", "maxlength=100"),
+  ].join(""), "", data => saveEditor("fees/" + id + "/payments", null, "Payment recorded.")({
+    ...data, amount: toPaise(data.amount),
+  }));
+}
+
+function printDocument(title, metadata, content = "") {
+  openDialog(title, `<article class="print-document"><div class="print-brand">${logo()}</div><h2>${safe(title)}</h2>
+    <dl class="profile-data">${Object.entries(metadata).map(([key, value]) =>
+      `<div><dt>${safe(key)}</dt><dd>${safe(value)}</dd></div>`).join("")}</dl>${content}</article>`,
+    action("Print", "print-document", "", "primary"));
+}
+
+function feeReceipt(id) {
+  const payment = model.fee_payments.find(item => item.id === id);
+  const charge = payment && model.fee_charges.find(item => item.id === payment.charge_id);
+  if (!charge || !viewing(charge)) return;
+  const student = studentFor(charge.student_id);
+  printDocument("Fee receipt", { Receipt: "F-" + payment.id, Student: student?.name, Admission: student?.admission,
+    Charge: charge.description, "Amount received": money(payment.amount), "Payment date": dateLabel(payment.paid_on),
+    Method: payment.method, Reference: payment.reference || "-" });
+}
+
+function admissionsPage() {
+  const rows = model.admissions.map(item => `<tr><td><strong>${safe(item.name)}</strong>
+    <small class="cell-sub">${safe(item.guardian)} &middot; ${safe(item.phone)}</small></td>
+    <td>${safe(item.class)}</td><td>${dateLabel(item.applied_on)}</td><td>${pill(item.status)}</td>
+    <td><div class="row-actions">${item.status === "Pending" ? action("Enroll", "admission-enroll:" + item.id) +
+      action("Decline", "admission-decline:" + item.id) : item.student_id ? action("Student record", "student-view:" + item.student_id) : "-"}</div></td></tr>`).join("");
+  return heading("Admissions", "Review applications and enroll new students.",
+    action("New application", "admission-new", "plus", "primary")) + panel("Application register",
+    model.admissions.filter(item => item.status === "Pending").length + " pending",
+    table(["Applicant", "Requested class", "Applied on", "Status", "Actions"], rows, "No applications yet."));
+}
+
+function admissionEditor() {
+  openDialog("New application", [
+    input("Student name", "name", "", "text", "required maxlength=120"),
+    input("Date of birth", "dob", "", "date", `required max="${model.today}"`),
+    select("Requested class", "class", model.classes, ""),
+    input("Guardian name", "guardian", "", "text", "required maxlength=120"),
+    input("Guardian email", "email", "", "email", "required maxlength=150"),
+    input("Guardian phone", "phone", "", "tel", "required maxlength=30"),
+    textarea("Notes", "notes", "", "maxlength=1200"),
+  ].join(""), "", saveEditor("admissions", null, "Application saved."));
+}
+
+function decideAdmission(id, status) {
+  const entry = model.admissions.find(item => item.id === id);
+  if (!entry || entry.status !== "Pending") return;
+  const enroll = status === "Enrolled";
+  openDialog((enroll ? "Enroll " : "Decline application: ") + entry.name, enroll ? [
+    input("Admission number", "admission", "", "text", "required maxlength=35"),
+    select("Class", "class", model.classes, entry.class),
+    input("Roll number", "roll", "", "number", "required min=1 max=999"),
+    input("Address", "address", "", "text", "maxlength=300"),
+  ].join("") : '<p class="wide">Decline this application? The application will remain in the register.</p>', "",
+    data => saveEditor("admissions/" + id + "/decision", null, enroll ? "Student enrolled." : "Application declined.")({ ...data, status }),
+    enroll ? "Enroll student" : "Decline application");
+}
+
+const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const classOptions = () => leadership() ? model.classes : [model.user.scope];
+const matchesClass = item => parent() ? item.class === selectedChild()?.class : !view.group || item.class === view.group;
+const classFilter = () => leadership() ? `<div class="filters">${select("Class", "group",
+  [["", "All classes"], ...model.classes], view.group, 'data-filter="group"')}</div>` : "";
+
+function homeworkPage() {
+  const rows = model.homework.filter(matchesClass).map(item => `<tr>
+    <td><button class="record-link" type="button" data-action="homework-view:${item.id}"><strong>${safe(item.title)}</strong></button>
+      <small class="cell-sub">${safe(item.subject)}</small></td><td>${safe(item.class)}</td>
+    <td>${dateLabel(item.assigned_on)}</td><td>${dateLabel(item.due_on)}</td>
+    ${parent() ? "" : `<td>${item.editable ? iconButton("Edit homework", "homework-edit:" + item.id, "edit") : "-"}</td>`}</tr>`).join("");
+  return heading("Homework", "Class assignments and due dates.",
+    parent() ? "" : action("Assign homework", "homework-edit", "plus", "primary")) +
+    panel("Assignments", "", classFilter() + table(["Assignment", "Class", "Assigned on", "Due on",
+      ...(parent() ? [] : ["Actions"])], rows, "No homework available."));
+}
+
+function showHomework(id) {
+  const item = model.homework.find(row => row.id === id);
+  if (!item) return;
+  openDialog(item.title, `<p class="detail-meta">${safe(item.subject)} &middot; ${safe(item.class)}
+    &middot; Due ${dateLabel(item.due_on)}</p><p class="detail-text">${safe(item.instructions)}</p>`,
+    leadership() ? action("Delete", "homework-delete:" + id, "trash", "danger") : "");
+}
+
+function homeworkEditor(id) {
+  const item = model.homework.find(row => row.id === id) || {};
+  openDialog(id ? "Edit homework" : "Assign homework", [
+    select("Class", "class", classOptions(), item.class || view.group),
+    input("Subject", "subject", item.subject, "text", "required maxlength=80"),
+    input("Title", "title", item.title, "text", "required maxlength=120"),
+    input("Due date", "due_on", item.due_on || model.today, "date", `required min="${item.assigned_on || model.today}"`),
+    textarea("Instructions", "instructions", item.instructions, "required maxlength=3000"),
+  ].join(""), "", saveEditor("homework", id, "Homework saved."));
+}
+
+function timetablePage() {
+  const rows = model.timetable.filter(matchesClass).map(item => `<tr><td><strong>${safe(item.subject)}</strong>
+    <small class="cell-sub">${safe(item.class)}</small></td><td>${weekdays[item.weekday - 1]}</td>
+    <td>${safe(item.start_at)} - ${safe(item.end_at)}</td><td>${safe(item.teacher || "-")}</td><td>${safe(item.room || "-")}</td>
+    ${leadership() ? `<td><div class="row-actions">${iconButton("Edit period", "period-edit:" + item.id, "edit")}
+    ${iconButton("Delete period", "period-delete:" + item.id, "trash")}</div></td>` : ""}</tr>`).join("");
+  return heading("Timetable", "Weekly class schedule.",
+    leadership() ? action("Add period", "period-edit", "plus", "primary") : "") +
+    panel("Weekly periods", "", classFilter() + table(["Period", "Day", "Time (IST)", "Teacher", "Room",
+      ...(leadership() ? ["Actions"] : [])], rows, "No periods scheduled."));
+}
+
+function periodEditor(id) {
+  const item = model.timetable.find(row => row.id === id) || {};
+  openDialog(id ? "Edit period" : "Add period", [
+    select("Class", "class", model.classes, item.class || view.group),
+    select("Day", "weekday", weekdays.map((day, i) => [i + 1, day]), item.weekday || 1),
+    input("Start time", "start_at", item.start_at, "time", "required"),
+    input("End time", "end_at", item.end_at, "time", "required"),
+    input("Subject", "subject", item.subject, "text", "required maxlength=80"),
+    input("Teacher", "teacher", item.teacher, "text", "maxlength=100"),
+    input("Room", "room", item.room, "text", "maxlength=80"),
+  ].join(""), "", saveEditor("timetable", id, "Timetable saved."));
+}
+
+async function attendanceAudit() {
+  const day = view.day;
+  const { changes } = await api("attendance/audit/" + day);
+  openDialog("Attendance changes: " + dateLabel(day), table(["Student", "Previous", "New", "Changed by", "Time"],
+    changes.map(row => `<tr><td>${safe(row.student)}</td><td>${safe(row.previous_status || "Unmarked")}</td>
+      <td>${safe(row.status)}</td><td>${safe(row.actor)}</td><td>${how(row.changed_at, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</td></tr>`).join(""),
+    "No tracked changes for this date."));
+  labelTableRows(editor);
+}
+
+function reportCard() {
+  const published = filteredMarks().filter(item => item.published);
+  if (!published.length) return;
+  const choices = new Map();
+  for (const mark of published) {
+    const key = JSON.stringify([mark.student_id, mark.academic_year, mark.exam]);
+    choices.set(key, [key, [studentFor(mark.student_id)?.name, yearLabel(mark.academic_year), mark.exam].join(" / ")]);
+  }
+  function show(key) {
+    const [id, year, exam] = JSON.parse(key);
+    const student = studentFor(id);
+    const marks = published.filter(mark => mark.student_id === id && mark.academic_year === year && mark.exam === exam);
+    printDocument("Report card", { Student: student.name, Admission: student.admission, "Academic year": yearLabel(year),
+      Assessment: exam, "Class on assessment date": placementAt(student, marks[0].day)?.class || "-", Overall: average(marks) },
+    table(["Subject", "Score", "Maximum", "Remarks"], marks.map(mark => `<tr><td>${safe(mark.subject)}</td>
+      <td>${mark.score}</td><td>${mark.maximum}</td><td>${safe(mark.remarks || "-")}</td></tr>`).join(""), ""));
+    labelTableRows(editor);
+  }
+  if (choices.size === 1) return show(choices.keys().next().value);
+  openDialog("Select a report card", select("Published report", "report", [...choices.values()], "", "data-report-choice"),
+    action("Open report", "report-preview", "book", "primary"));
+  editor.reportPreview = () => show(editor.querySelector("[data-report-choice]").value);
 }
 
 function schoolSettingsPage() {
@@ -711,7 +967,7 @@ function showNotice(id) {
   const notice = model.notices.find(item => item.id === id);
   openDialog(notice.title, `<div class="detail-meta">${pill(notice.tag)}<span>${dateLabel(notice.day)} &middot; ${safe(notice.author)}</span></div>
     <p class="detail-text">${safe(notice.details)}</p>`,
-  admin() ? action("Delete", "delete-notice:" + id, "trash", "danger") + action("Edit notice", "notice-edit:" + id, "edit") : "");
+  leadership() ? action("Delete", "delete-notice:" + id, "trash", "danger") + action("Edit notice", "notice-edit:" + id, "edit") : "");
 }
 
 function showEvent(id) {
@@ -719,24 +975,40 @@ function showEvent(id) {
   openDialog(event.title, `<div class="detail-meta">${pill(event.type)}<span>${safe(rangeLabel(event))}</span></div>
     ${event.location ? `<p><strong>Location</strong> &middot; ${safe(event.location)}</p>` : ""}
     <p class="detail-text">${safe(event.details)}</p>`,
-  admin() ? action("Delete", "delete-event:" + id, "trash", "danger") + action("Edit event", "event-edit:" + id, "edit") : "");
+  leadership() ? action("Delete", "delete-event:" + id, "trash", "danger") + action("Edit event", "event-edit:" + id, "edit") : "");
 }
 
 function showDay(day) {
   openDialog(fullDate(day), eventList(model.events.filter(event => event.start <= day && event.end >= day)),
-    admin() ? action("Add event", "event-new-day:" + day, "plus", "primary") : "");
+    leadership() ? action("Add event", "event-new-day:" + day, "plus", "primary") : "");
 }
 
 function accountEditor() {
   openDialog("Create account", [
     input("Full name", "name", "", "text", "required maxlength=120"),
     input("Sign-in email", "email", "", "email", "required maxlength=150"),
-    select("Role", "role", [["teacher", "Teacher"], ["parent", "Parent"]], "teacher"),
+    select("Role", "role", Object.entries(roles).filter(([role]) => role !== "admin"), "teacher"),
     `<div id="teacher-scope">${select("Assigned class", "class", model.classes, "")}</div>`,
-    `<div id="parent-scope" hidden>${select("Linked student", "student_id",
-      [["", "Select student"], ...model.students.map(item => [item.id, item.name + " (" + item.class + ")"])], "")}</div>`,
+    `<div id="parent-scope" class="wide" hidden>${childOptions()}</div>`,
     `<div class="wide">${input("Temporary password", "password", "", "password", "required minlength=12 maxlength=128 autocomplete=new-password")}</div>`,
   ].join(""), "", saveEditor("accounts", null, "Account created."), "Create account");
+}
+
+function studentChoices() {
+  return model.students.map(item => [item.id, item.name + " (" + item.class + ")"]);
+}
+
+function childOptions(selected = []) {
+  return `<fieldset class="child-list"><legend>Linked children</legend>${model.students.length ? model.students.map(item =>
+    `<label><input type="checkbox" name="student_ids" value="${item.id}" ${selected.includes(item.id) ? "checked" : ""}>
+    ${safe(item.name)} &middot; ${safe(item.class)} / ${safe(item.admission)}</label>`).join("") : empty("No enrolled students.")}</fieldset>`;
+}
+
+function editChildren(id) {
+  const account = model.accounts.find(item => item.id === Number(id) && item.role === "parent");
+  if (!account) return;
+  openDialog("Linked children: " + account.name, `<div class="wide">${childOptions(account.student_ids)}</div>`, "",
+    saveEditor("accounts/" + account.id, "children", "Parent access updated."));
 }
 
 function passwordEditor(id) {
@@ -795,7 +1067,7 @@ function signOut() {
   stopLiveUpdates();
   attendanceDrafts.clear();
   model = null;
-  Object.assign(view, { page: "dashboard", group: "", query: "", day: "", month: "", student: "", exam: "" });
+  Object.assign(view, { page: "dashboard", group: "", query: "", day: "", month: "", student: "", exam: "", year: "", child: "" });
   history.replaceState(null, "", location.pathname);
   renderLogin();
 }
@@ -826,7 +1098,7 @@ const actions = {
   "dialog-close": () => editor.close(),
   "student-view": id => {
     const student = studentFor(id);
-    openDialog("Student profile", profile(student), admin() ? action("Edit student", "student-edit:" + id, "edit") : "");
+    openDialog("Student profile", profile(student), leadership() ? action("Edit student", "student-edit:" + id, "edit") : "");
   },
   "student-edit": id => studentEditor(Number(id)),
   "mark-edit": id => markEditor(Number(id)),
@@ -838,6 +1110,22 @@ const actions = {
   "delete-notice": id => confirmDelete("notices", id, "notice"),
   "delete-event": id => confirmDelete("events", id, "event"),
   "account-edit": accountEditor,
+  "account-children": editChildren,
+  "attendance-audit": attendanceAudit,
+  "report-card": reportCard,
+  "report-preview": () => editor.reportPreview?.(),
+  "print-document": () => window.print(),
+  "admission-new": admissionEditor,
+  "admission-enroll": id => decideAdmission(Number(id), "Enrolled"),
+  "admission-decline": id => decideAdmission(Number(id), "Declined"),
+  "fee-new": feeEditor,
+  "fee-payment": id => paymentEditor(Number(id)),
+  "fee-receipt": id => feeReceipt(Number(id)),
+  "homework-edit": id => homeworkEditor(Number(id)),
+  "homework-view": id => showHomework(Number(id)),
+  "homework-delete": id => confirmDelete("homework", id, "assignment"),
+  "period-edit": id => periodEditor(Number(id)),
+  "period-delete": id => confirmDelete("timetable", id, "period"),
   day: showDay,
   "export-marks": exportMarks,
   "month-today": () => { view.month = model.today.slice(0, 7) + "-01"; render(); },
@@ -893,7 +1181,9 @@ document.addEventListener("click", async event => {
 document.addEventListener("submit", async event => {
   const form = event.target;
   event.preventDefault();
-  const data = Object.fromEntries(new FormData(form));
+  const fields = new FormData(form);
+  const data = Object.fromEntries(fields);
+  if (form.querySelector("[name=student_ids]")) data.student_ids = fields.getAll("student_ids");
   const submit = form.querySelector('[type="submit"]');
   if (submit?.disabled) return;
   if (submit) submit.disabled = true;
@@ -986,10 +1276,8 @@ document.addEventListener("change", event => {
     render();
   }
   if (event.target.name === "role" && event.target.form?.id === "editor-form") {
-    const isParent = event.target.value === "parent";
-    document.querySelector("#teacher-scope").hidden = isParent;
-    document.querySelector("#parent-scope").hidden = !isParent;
-    document.querySelector("#parent-scope select").required = isParent;
+    document.querySelector("#teacher-scope").hidden = event.target.value !== "teacher";
+    document.querySelector("#parent-scope").hidden = event.target.value !== "parent";
   }
 });
 

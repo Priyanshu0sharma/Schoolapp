@@ -20,8 +20,10 @@ from urllib.parse import urlsplit
 
 try:
     from .storage import MissingWorkspace, Postgres, SLUG, connect as workspace_connect, database_url
+    from .workspace_schema import MARK_YEAR, upgrade
 except ImportError:
     from storage import MissingWorkspace, Postgres, SLUG, connect as workspace_connect, database_url
+    from workspace_schema import MARK_YEAR, upgrade
 
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "demo.sqlite3"
@@ -29,6 +31,9 @@ SESSION_AGE = 8 * 3600
 IST = timezone(timedelta(hours=5, minutes=30))
 CLASSES = ["6-A", "6-B", "7-A", "8-A", "9-A", "10-A"]
 DEMO_PASSWORD = "CedarDemo!26"
+LEADERS = ("admin", "principal", "vice_principal")
+ACADEMIC_STAFF = (*LEADERS, "teacher")
+FINANCE_STAFF = (*LEADERS, "accountant")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspace (
   id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, location TEXT NOT NULL,
@@ -226,10 +231,10 @@ def require(user, *roles):
 
 def student_scope(user):
     if user["role"] == "parent":
-        return "id = ?", (user["student_id"],)
+        return "id IN (SELECT student_id FROM parent_students WHERE account_id=?)", (user["id"],)
     if user["role"] == "teacher":
         return "class = ?", (user["scope"],)
-    return "1=1", ()
+    return ("1=1", ()) if user["role"] in FINANCE_STAFF else ("1=0", ())
 
 
 def accessible_student(db, user, student_id):
@@ -240,39 +245,74 @@ def accessible_student(db, user, student_id):
     return student
 
 
+def check_teacher_placement(db, user, student_id, day):
+    if user["role"] != "teacher":
+        return
+    placement = db.execute("""SELECT class FROM student_placements WHERE student_id=? AND effective_on<=?
+                              ORDER BY effective_on DESC LIMIT 1""", (student_id, day)).fetchone()
+    if not placement or placement["class"] != user["scope"]:
+        raise ApiError(404, "Student was not in your class on that date.")
+
+
 def visible_notifications(db, user):
     return rows(db, """
         SELECT n.*, CASE WHEN r.user_id IS NULL THEN 0 ELSE 1 END AS read
         FROM notifications n LEFT JOIN notification_reads r
         ON n.id = r.notification_id AND r.user_id = ?
-        WHERE (n.audience = 'all' OR n.audience = ?)
-          AND (n.student_id IS NULL OR n.student_id = ?)
+        WHERE (n.audience = 'all' OR n.audience = ? OR (n.audience='teacher' AND ? IN ('principal','vice_principal')))
+          AND (n.student_id IS NULL OR EXISTS (
+            SELECT 1 FROM parent_students p WHERE p.account_id=? AND p.student_id=n.student_id
+          ))
         ORDER BY n.id DESC
-    """, (user["id"], user["role"], user["student_id"]))
+    """, (user["id"], user["role"], user["role"], user["id"]))
 
 
-def portal_data(db, user):
+def portal_data(db, user, modules):
     where, args = student_scope(user)
     student_query = f"SELECT id FROM students WHERE {where}"
     published = "AND published = 1" if user["role"] == "parent" else ""
     columns = ("id,admission,name,class,roll,dob,guardian,email,phone,address,joined"
                if user["role"] == "parent" else "*")
+    academic = user["role"] != "accountant"
+    if not academic:
+        columns = "id,admission,name,class,roll"
     workspace = workspace_settings(db)
+    date_scope = ""
+    date_args = args
+    placement_columns, placement_args = "*", args
+    if user["role"] == "teacher":
+        date_scope = """AND (SELECT p.class FROM student_placements p WHERE p.student_id=r.student_id AND p.effective_on<=r.day
+                            ORDER BY p.effective_on DESC LIMIT 1)=?"""
+        date_args = (*args, user["scope"])
+        placement_columns = """student_id,effective_on, CASE WHEN class=? THEN class END AS class,
+                               CASE WHEN class=? THEN roll END AS roll"""
+        placement_args = (user["scope"], user["scope"], *args)
     data = {
         "user": public_account(user),
         "today": school_day().isoformat(),
         "classes": workspace["classes"],
         "workspace": workspace,
         "students": rows(db, f"SELECT {columns} FROM students WHERE {where} ORDER BY class,roll", args),
-        "attendance": rows(db, f"SELECT * FROM attendance WHERE student_id IN ({student_query}) ORDER BY day DESC", args),
-        "marks": rows(db, f"SELECT * FROM marks WHERE student_id IN ({student_query}) {published} ORDER BY day DESC,id DESC", args),
-        "notices": rows(db, "SELECT * FROM notices WHERE audience IN ('all',?) OR ? = 'admin' ORDER BY id DESC",
-                        (user["role"], user["role"])),
+        "attendance": rows(db, f"SELECT r.* FROM attendance r WHERE student_id IN ({student_query}) {date_scope} ORDER BY day DESC", date_args)
+                      if academic and modules["attendance"] else [],
+        "marks": rows(db, f"""SELECT r.*, {MARK_YEAR} AS academic_year FROM marks r
+                            WHERE student_id IN ({student_query}) {date_scope} {published} ORDER BY day DESC,id DESC""", date_args)
+                 if academic and modules["academics"] else [],
+        "placements": rows(db, f"""SELECT {placement_columns} FROM student_placements
+                                  WHERE student_id IN ({student_query}) ORDER BY effective_on DESC""", placement_args) if academic else [],
+        "notices": rows(db, "SELECT * FROM notices WHERE audience IN ('all',?) OR ? = 1 ORDER BY id DESC",
+                        (user["role"], int(user["role"] in LEADERS))),
         "events": rows(db, "SELECT * FROM events ORDER BY start,id"),
         "notifications": visible_notifications(db, user),
     }
     if user["role"] == "admin":
         data["accounts"] = rows(db, "SELECT id,name,email,role,scope,student_id FROM accounts ORDER BY role,name")
+        links = {}
+        for row in rows(db, "SELECT * FROM parent_students ORDER BY student_id"):
+            links.setdefault(row["account_id"], []).append(row["student_id"])
+        for account in data["accounts"]:
+            if account["role"] == "parent":
+                account["student_ids"] = links.get(account["id"], [])
     return data
 
 
@@ -345,22 +385,43 @@ def save_record(db, table, record, values):
 
 
 def save_student(db, user, data, record):
-    require(user, "admin")
+    require(user, *LEADERS)
     dob = date_field(data, "dob")
     joined = date_field(data, "joined")
     if not dob < joined <= school_day().isoformat():
         raise ApiError(400, "Check the date of birth and enrollment date.")
-    save_record(db, "students", record, {
+    original = accessible_student(db, user, record) if record else None
+    values = {
         "admission": field(data, "admission", 35).upper(), "name": field(data, "name"),
         "class": choice(data, "class", workspace_settings(db)["classes"]), "roll": integer(data, "roll", 1, 999),
         "dob": dob, "guardian": field(data, "guardian"), "email": email_field(data),
         "phone": field(data, "phone", 30), "address": field(data, "address", 300, True),
         "joined": joined, "notes": field(data, "notes", 1200, True),
-    })
+    }
+    if original and original["joined"] != joined:
+        if db.execute("""SELECT 1 FROM attendance WHERE student_id=? AND day<?
+                         UNION ALL SELECT 1 FROM marks WHERE student_id=? AND day<? LIMIT 1""",
+                      (record, joined, record, joined)).fetchone():
+            raise ApiError(400, "Enrollment date cannot be after an existing attendance or result record.")
+        first = db.execute("SELECT MIN(effective_on) AS day FROM student_placements WHERE student_id=?", (record,)).fetchone()["day"]
+        if db.execute("SELECT 1 FROM student_placements WHERE student_id=? AND source='transfer'", (record,)).fetchone():
+            raise ApiError(400, "Enrollment date is fixed after a class transfer.")
+        db.execute("UPDATE student_placements SET effective_on=? WHERE student_id=? AND effective_on=?",
+                   (joined, record, first))
+    save_record(db, "students", record, values)
+    if original is None:
+        record = db.execute("SELECT id FROM students WHERE admission=?", (values["admission"],)).fetchone()["id"]
+        db.execute("INSERT INTO student_placements VALUES(?,?,?,?,?)",
+                   (record, joined, values["class"], values["roll"], "enrolled"))
+    elif (original["class"], original["roll"]) != (values["class"], values["roll"]):
+        db.execute("""INSERT INTO student_placements VALUES(?,?,?,?,?)
+                      ON CONFLICT(student_id,effective_on) DO UPDATE SET class=excluded.class,roll=excluded.roll""",
+                   (record, school_day().isoformat(), values["class"], values["roll"], "transfer"))
+    return record
 
 
 def save_attendance(db, user, data):
-    require(user, "admin", "teacher")
+    require(user, *ACADEMIC_STAFF)
     day = date_field(data, "day")
     if day > school_day().isoformat():
         raise ApiError(400, "Attendance cannot be recorded for a future date.")
@@ -380,6 +441,7 @@ def save_attendance(db, user, data):
         seen.add(student["id"])
         if day < student["joined"]:
             raise ApiError(400, f"{student['name']} was not enrolled on that date.")
+        check_teacher_placement(db, user, student["id"], day)
         status = choice(entry, "status", ("Present", "Absent", "Late", "Excused"))
         previous = db.execute("SELECT status FROM attendance WHERE student_id=? AND day=?",
                               (student["id"], day)).fetchone()
@@ -390,19 +452,22 @@ def save_attendance(db, user, data):
             continue
         db.execute("""INSERT INTO attendance VALUES(?,?,?) ON CONFLICT(student_id,day)
                       DO UPDATE SET status=excluded.status""", (student["id"], day, status))
+        db.execute("INSERT INTO attendance_changes VALUES(?,?,?,?,?,?)",
+                   (student["id"], day, old_status, status, datetime.now(IST).isoformat(timespec="microseconds"), user["id"]))
         title = "Attendance corrected" if old_status is not None else "Attendance update"
         notify(db, title, f"{student['name']} was marked {status.lower()} on {day}.",
                "attendance", "parent", student["id"])
 
 
 def save_mark(db, user, data, record):
-    require(user, "admin", "teacher")
+    require(user, *ACADEMIC_STAFF)
     previous = None
     if record is not None:
         previous = db.execute("SELECT * FROM marks WHERE id=?", (record,)).fetchone()
         if previous is None:
             raise ApiError(404, "Mark record not found.")
         accessible_student(db, user, previous["student_id"])
+        check_teacher_placement(db, user, previous["student_id"], previous["day"])
     student = accessible_student(db, user, integer(data, "student_id"))
     if previous and student["id"] != previous["student_id"]:
         raise ApiError(400, "A mark stays linked to its original student.")
@@ -412,6 +477,9 @@ def save_mark(db, user, data, record):
     score = integer(data, "score", 0, maximum)
     published = int(choice(data, "visibility", ("Draft", "Published")) == "Published")
     day = date_field(data, "day")
+    if not student["joined"] <= day <= school_day().isoformat():
+        raise ApiError(400, "Result date must be between enrollment and today.")
+    check_teacher_placement(db, user, student["id"], day)
     save_record(db, "marks", record, {
         "student_id": student["id"], "exam": exam, "subject": subject,
         "score": score, "maximum": maximum, "day": day,
@@ -424,7 +492,7 @@ def save_mark(db, user, data, record):
 
 
 def save_notice(db, user, data, record):
-    require(user, "admin")
+    require(user, *LEADERS)
     title = field(data, "title")
     details = field(data, "details", 3000)
     tag = choice(data, "tag", ("Academic", "Important", "Meeting", "Holiday", "General"))
@@ -438,7 +506,7 @@ def save_notice(db, user, data, record):
 
 
 def save_event(db, user, data, record):
-    require(user, "admin")
+    require(user, *LEADERS)
     title = field(data, "title")
     start = date_field(data, "start")
     end = date_field(data, "end")
@@ -452,17 +520,35 @@ def save_event(db, user, data, record):
     notify(db, title, f"School calendar { 'updated' if record else 'event added' } for {start}.", "calendar")
 
 
+def parent_links(db, user, data):
+    values = data.get("student_ids", [data.get("student_id")])
+    if not isinstance(values, list) or not 1 <= len(values) <= 20:
+        raise ApiError(400, "Link between 1 and 20 students.")
+    students = sorted({integer({"student_id": value}, "student_id") for value in values})
+    for student in students:
+        accessible_student(db, user, student)
+    return students
+
+
+def set_parent_links(db, account, students):
+    db.execute("UPDATE accounts SET student_id=? WHERE id=?", (students[0], account))
+    db.execute("DELETE FROM parent_students WHERE account_id=?", (account,))
+    db.executemany("INSERT INTO parent_students VALUES(?,?)", [(account, student) for student in students])
+
+
 def save_account(db, user, data):
     require(user, "admin")
-    role = choice(data, "role", ("teacher", "parent"))
+    role = choice(data, "role", ("principal", "vice_principal", "teacher", "accountant", "parent"))
     scope = choice(data, "class", workspace_settings(db)["classes"]) if role == "teacher" else ""
-    student = integer(data, "student_id") if role == "parent" else None
-    if student:
-        accessible_student(db, user, student)
+    students = parent_links(db, user, data) if role == "parent" else []
+    email = email_field(data)
     save_record(db, "accounts", None, {
-        "name": field(data, "name"), "email": email_field(data), "role": role,
-        "scope": scope, "student_id": student, "password": password_hash(password_field(data)),
+        "name": field(data, "name"), "email": email, "role": role,
+        "scope": scope, "student_id": None, "password": password_hash(password_field(data)),
     })
+    if students:
+        account = db.execute("SELECT id FROM accounts WHERE email=?", (email,)).fetchone()["id"]
+        set_parent_links(db, account, students)
 
 
 def change_password(db, account, data, self_service):
@@ -480,7 +566,8 @@ def save_workspace(db, user, data):
     classes = list(dict.fromkeys(item.strip() for item in field(data, "classes", 700).split(",") if item.strip()))
     if not 1 <= len(classes) <= 50 or any(len(item) > 24 for item in classes):
         raise ApiError(400, "Enter up to 50 class names, each at most 24 characters.")
-    used = rows(db, "SELECT class AS name FROM students UNION SELECT scope AS name FROM accounts WHERE role='teacher'")
+    used = rows(db, """SELECT class AS name FROM students UNION SELECT scope AS name FROM accounts WHERE role='teacher'
+                      UNION SELECT class AS name FROM timetable""")
     if missing := sorted({row["name"] for row in used} - set(classes)):
         raise ApiError(400, "Reassign these classes before removing them: " + ", ".join(missing))
     logo = data.get("logo", "")
@@ -633,6 +720,11 @@ class Handler(BaseHTTPRequestHandler):
                              WHERE s.token=? AND s.expires>?""", (token, int(time.time()))).fetchone()
         if user is None:
             raise ApiError(401, "Please sign in.")
+        upgrade(db, self.school, locked=method != "GET")
+        if __package__:
+            from . import operations
+        else:
+            import operations
         if (method, path) == ("GET", "/api/live/notifications"):
             if not isinstance(db, Postgres):
                 return {"subscription": None}, None
@@ -647,7 +739,8 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("DELETE FROM sessions WHERE token=?", (token,))
             return {"ok": True}, expired
         if (method, path) == ("GET", "/api/portal"):
-            result = portal_data(db, user)
+            result = portal_data(db, user, self.policy["modules"])
+            result.update(operations.portal(db, user, self.policy["modules"]))
             result.update(self.policy)
             if not self.policy["modules"]["calendar"] and self.policy["modules"]["attendance"]:
                 result["attendance_holidays"] = rows(db, """SELECT start,"end" FROM events WHERE type='Holiday'""")
@@ -660,6 +753,13 @@ class Handler(BaseHTTPRequestHandler):
                 item for item in result["notifications"] if self.policy["modules"].get(item["page"], True)
             ]
             return result, None
+        if method == "GET" and (match := re.fullmatch(r"/api/attendance/audit/(\d{4}-\d{2}-\d{2})", path)):
+            require(user, *LEADERS)
+            day = date_field({"day": match[1]}, "day")
+            return {"changes": rows(db, """SELECT c.student_id,c.previous_status,c.status,c.changed_at,
+                          a.name AS actor,s.name AS student FROM attendance_changes c
+                          JOIN accounts a ON a.id=c.actor_id JOIN students s ON s.id=c.student_id
+                          WHERE c.day=? ORDER BY c.changed_at DESC LIMIT 200""", (day,))}, None
         if (method, path) == ("POST", "/api/password"):
             change_password(db, user, data, True)
             return {"ok": True}, expired
@@ -669,6 +769,20 @@ class Handler(BaseHTTPRequestHandler):
             save_attendance(db, user, data)
         elif (method, path) == ("POST", "/api/accounts"):
             save_account(db, user, data)
+        elif (method, path) == ("POST", "/api/admissions"):
+            operations.apply(db, user, data)
+        elif method == "POST" and (match := re.fullmatch(r"/api/admissions/(\d+)/decision", path)):
+            operations.decide(db, user, data, int(match[1]))
+        elif (method, path) == ("POST", "/api/fees"):
+            operations.charge(db, user, data)
+        elif method == "POST" and (match := re.fullmatch(r"/api/fees/(\d+)/payments", path)):
+            operations.pay(db, user, data, int(match[1]))
+        elif method == "PUT" and (match := re.fullmatch(r"/api/accounts/(\d+)/children", path)):
+            require(user, "admin")
+            record = int(match[1])
+            if not db.execute("SELECT 1 FROM accounts WHERE id=? AND role='parent'", (record,)).fetchone():
+                raise ApiError(404, "Parent account not found.")
+            set_parent_links(db, record, parent_links(db, user, data))
         elif method == "POST" and (match := re.fullmatch(r"/api/accounts/(\d+)/password", path)):
             require(user, "admin")
             account = db.execute("SELECT * FROM accounts WHERE id=? AND role!='admin'",
@@ -682,14 +796,15 @@ class Handler(BaseHTTPRequestHandler):
             db.executemany("INSERT INTO notification_reads VALUES(?,?) ON CONFLICT DO NOTHING", [
                 (user["id"], item["id"]) for item in visible if selected is None or selected == item["id"]
             ])
-        elif match := re.fullmatch(r"/api/(students|marks|notices|events)(?:/(\d+))?", path):
+        elif match := re.fullmatch(r"/api/(students|marks|notices|events|homework|timetable)(?:/(\d+))?", path):
             table, raw_id = match.groups()
             record = int(raw_id) if raw_id else None
             if (method == "POST" and record is None) or (method == "PUT" and record is not None):
-                actions = {"students": save_student, "marks": save_mark, "notices": save_notice, "events": save_event}
+                actions = {"students": save_student, "marks": save_mark, "notices": save_notice, "events": save_event,
+                           "homework": operations.save_homework, "timetable": operations.save_period}
                 actions[table](db, user, data, record)
-            elif method == "DELETE" and record is not None and table in ("notices", "events"):
-                require(user, "admin")
+            elif method == "DELETE" and record is not None and table in ("notices", "events", "homework", "timetable"):
+                require(user, *LEADERS)
                 if not db.execute(f"DELETE FROM {table} WHERE id=?", (record,)).rowcount:
                     raise ApiError(404, "Record not found.")
             else:
@@ -725,6 +840,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    import sys
+
+    sys.modules["server"] = sys.modules[__name__]
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--demo", action="store_true")

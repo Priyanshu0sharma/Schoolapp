@@ -42,7 +42,16 @@ In **Supervisors**, create an operator account and assign schools. Supervisors c
 
 Owner setup and existing-school registration must use the same database as the deployed app. For Vercel, set `DATABASE_URL` in the terminal before running the setup command and in the deployment environment. The owner password is prompted in the terminal or supplied through `PLATFORM_OWNER_PASSWORD` for the setup command. Keep it out of the repository and deployment variables. SQLite files, real school records and initial passwords should never be committed.
 
-The next phases build out school staff roles and operations, then a separate Parents App. The existing school portal continues to provide the original school/admin, teacher and parent workflows.
+### School and Parent Workspaces
+
+- **School administrator** manages accounts, linked children, branding and class sections. **Principal** and **Vice Principal** manage academic and office records without access to account administration. **Teachers** work in their assigned class. **Accountants** can see student identifiers and fees, but not attendance, results or student profiles.
+- **Admissions** records applications for staff review. Enrolling an application creates the student record in the same transaction.
+- **Attendance** is recorded by school date in IST. **Change log** shows the previous status, new status and staff member for new writes. Editing a student's class or roll takes effect today; the previous placement still determines earlier class registers. Records from before this upgrade start with the previously stored class (earlier transfers cannot be reconstructed).
+- **Academics** groups marks by April–March academic year, so assessment names can repeat across years. **Report card** displays one student's published assessment and can be printed from the browser. The customizable school year label is separate from the April–March reporting rule.
+- **Fees** records school charges and manually received payments, including partial payments and receipts. It does not process online payments. **Homework** and **Timetable** are visible to families of the relevant classes.
+- **Parents** sign in at their school's portal with a parent account and can switch between linked children. Separate native apps, transport, library, online payments and bulk year rollover are not included in this release.
+
+The first authenticated request for each school upgrades that school's existing schema in a transaction. The configured Postgres role must own the tenant tables or have equivalent schema privileges. Back up production data before rollout. Staff and parents do not run a migration or enter anything in the Neon SQL Editor.
 
 ## Review the app
 

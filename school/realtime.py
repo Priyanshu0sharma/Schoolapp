@@ -66,8 +66,11 @@ def notification_subscription(db, slug, user, session_token, modules):
     placeholders = ", ".join(f"${index}::text" for index in range(3, len(pages) + 3))
     query = f"""SELECT n.id FROM "{schema}".notifications n
         JOIN "{schema}".accounts a ON a.id = $1::integer
-        WHERE (n.audience = 'all' OR n.audience = a.role)
-          AND (n.student_id IS NULL OR n.student_id = a.student_id)
+        WHERE (n.audience = 'all' OR n.audience = a.role
+               OR (n.audience='teacher' AND a.role IN ('principal','vice_principal')))
+          AND (n.student_id IS NULL OR EXISTS (
+            SELECT 1 FROM "{schema}".parent_students p WHERE p.account_id=a.id AND p.student_id=n.student_id
+          ))
           AND n.page IN ({placeholders})
           AND EXISTS (SELECT 1 FROM "{schema}".sessions s WHERE s.user_id = a.id AND s.token = $2::text)
         ORDER BY n.id DESC LIMIT 1"""

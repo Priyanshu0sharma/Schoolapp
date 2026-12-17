@@ -17,7 +17,8 @@ else:
     import server
     from storage import MissingWorkspace, Postgres, connect as storage_connect
 
-MODULES = ("attendance", "academics", "notices", "calendar", "notifications")
+MODULES = ("attendance", "academics", "notices", "calendar", "notifications", "admissions", "fees",
+           "homework", "timetable")
 PLANS = ("Starter", "Growth", "Enterprise")
 STATUSES = ("Trial", "Active", "Suspended")
 CATALOG = "platform-internal"
@@ -79,7 +80,8 @@ def school_policy(slug, path):
         raise server.ApiError(403, "This school workspace is suspended. Contact the school office.")
     area = path.split("/")[2]
     feature = {"attendance": "attendance", "marks": "academics", "notices": "notices",
-               "events": "calendar", "notifications": "notifications"}.get(area)
+               "events": "calendar", "notifications": "notifications", "admissions": "admissions", "fees": "fees",
+               "homework": "homework", "timetable": "timetable"}.get(area)
     if feature and not policy["modules"][feature]:
         raise server.ApiError(403, "This module is disabled for your school.")
     return policy

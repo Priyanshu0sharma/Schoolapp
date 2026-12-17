@@ -34,8 +34,10 @@ def smoke(require_realtime=False):
             token = response.headers.get("Set-Cookie", "").split(";", 1)[0]
             return json.load(response), token
 
+    initialized = False
     try:
         initialize(False, slug, "Neon Smoke Test", credentials=("Test Administrator", email, password))
+        initialized = True
         _, cookie = call("login", {"email": email, "password": password})
         print("Flask + Neon Postgres: login HTTP 200")
         portal, _ = call("portal", cookie=cookie)
@@ -51,6 +53,17 @@ def smoke(require_realtime=False):
         if not any(row["student_id"] == student and row["status"] == "Present" for row in portal["attendance"]):
             raise RuntimeError("Attendance was not persisted.")
         print("Flask + Neon Postgres: student and attendance persisted across HTTP requests")
+        call("fees", {"student_id": student, "description": "Smoke fee", "due_on": portal["today"], "amount": 2400}, cookie)
+        call("homework", {"class": "7-A", "title": "Smoke assignment", "subject": "Science",
+                          "instructions": "Review chapter two.", "due_on": portal["today"]}, cookie)
+        family_email, family_password = "family@example.com", secrets.token_urlsafe(24)
+        call("accounts", {"name": "Test Family", "role": "parent", "email": family_email,
+                          "password": family_password, "student_ids": [student]}, cookie)
+        _, family = call("login", {"email": family_email, "password": family_password})
+        parent, _ = call("portal", cookie=family)
+        if not (parent["fee_charges"][0]["amount"] == 2400 and parent["homework"][0]["class"] == "7-A"):
+            raise RuntimeError("Parent portal did not load the linked fee charge and class homework.")
+        print("Flask + Neon Postgres: linked parent loaded fee charge and class homework")
         live, _ = call("live/notifications", cookie=cookie)
         if live["subscription"]:
             subprocess.run(
@@ -69,8 +82,9 @@ def smoke(require_realtime=False):
         http.shutdown()
         worker.join()
         http.server_close()
-        with closing(Postgres(database_url())) as db, db:
-            db.connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+        if initialized:
+            with closing(Postgres(database_url())) as db, db:
+                db.connection.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
 
 
 if __name__ == "__main__":
