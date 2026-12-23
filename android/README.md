@@ -14,6 +14,8 @@ gradle --project-dir android :app:assembleDebug :app:lintDebug :app:bundleReleas
 
 The APK at `android/app/build/outputs/apk/debug/app-debug.apk` is for device testing, not Play upload. The `Android build` GitHub Actions workflow also builds both artifacts without release keys.
 
+Version 1.0.1 corrects the launch URL's Android manifest type and uses Android Browser Helper's WebView fallback when no suitable TWA browser is available. An unverified but available browser can still show a Custom Tab. The debug APK is not the Play distribution: an installer, managed device or Play Protect can reject a sideloaded build, and signing keys can differ from an existing installation. Do not disable security protections. Share the web app or distribute a signed build from the Play Console test track.
+
 For your first signed release, use Android Studio **Build > Generate Signed Bundle / APK > Android App Bundle** and create an upload key under your own control. Alternatively, set `CAMPUSDESK_KEYSTORE` (absolute file path), `CAMPUSDESK_KEY_ALIAS`, `CAMPUSDESK_STORE_PASSWORD` and `CAMPUSDESK_KEY_PASSWORD` in your terminal and run `gradle --project-dir android :app:bundleRelease`. Never commit the key or passwords. Increment `versionCode` for later uploads.
 
 ## Play Console Checklist
