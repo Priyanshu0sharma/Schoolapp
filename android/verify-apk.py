@@ -28,7 +28,8 @@ tree, resources = (Path(filename).read_text(encoding="utf-8") for filename in sy
 launch = metadata(tree, "android.support.customtabs.trusted.DEFAULT_URL")
 if "android:value(" not in launch or "android:resource(" in launch:
     raise AssertionError("The launch URL must be a string value, not a resource ID.")
-if 'android:value(' not in metadata(tree, "android.support.customtabs.trusted.FALLBACK_STRATEGY") or '"webview"' not in tree:
+fallback = metadata(tree, "android.support.customtabs.trusted.FALLBACK_STRATEGY")
+if not re.search(r'android:value\([^)]*\)="webview"', fallback) or "WebViewFallbackActivity" not in tree:
     raise AssertionError("The Android Browser Helper WebView fallback is missing.")
 if 'android.permission.INTERNET' not in tree or 'usesCleartextTraffic' not in tree:
     raise AssertionError("Expected explicitly configured HTTPS-only network access.")
