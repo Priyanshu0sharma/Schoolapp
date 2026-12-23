@@ -1,5 +1,6 @@
 """Exercise school workflows and role boundaries through the Flask API."""
 
+import base64
 import tempfile
 import unittest
 from datetime import date
@@ -126,3 +127,60 @@ class OperationsTest(unittest.TestCase):
         result = self.call(family, "GET", "portal")
         self.assertEqual(["7-A"], [item["class"] for item in result["homework"]])
         self.assertEqual(["7-A"], [item["class"] for item in result["timetable"]])
+
+    def test_study_publication_and_pdf_visibility(self):
+        visitor = app.test_client()
+        public = "/public/s/demo/materials"
+        teacher = self.login("teacher@cedargrove.school", server.DEMO_PASSWORD)
+        parent = self.login("parent@cedargrove.school", server.DEMO_PASSWORD)
+        content = b"%PDF-1.4\nFictional file for request validation\n%%EOF\n"
+        draft = {"class": "7-A", "title": "Fractions", "subject": "Maths Extension", "body": "Practice sheet.",
+                 "visibility": "Draft", "file_name": "fractions.pdf", "pdf": base64.b64encode(content).decode()}
+        self.call(parent, "POST", "materials", draft, status=403)
+        self.call(teacher, "POST", "materials", {**draft, "class": "8-A"}, status=403)
+        self.call(teacher, "POST", "materials", {**draft, "link": "javascript:alert(1)"}, status=400)
+        self.call(teacher, "POST", "materials", {**draft, "pdf": base64.b64encode(b"<html>").decode()}, status=400)
+        self.call(teacher, "POST", "materials", draft)
+        self.assertEqual([], visitor.get(public).json["materials"])
+        self.assertEqual(404, visitor.get(public + "/1/pdf").status_code)
+        published = {**draft, "visibility": "Published", "pdf": ""}
+        self.call(teacher, "PUT", "materials/1", published, status=400)
+        self.call(teacher, "PUT", "materials/1", {**published, "confirm_public": "yes"})
+        self.assertEqual([], visitor.get(public + "?class=8-A").json["materials"])
+        self.assertEqual([], visitor.get(public + "?subject=Physics").json["materials"])
+        listing = visitor.get(public + "?class=7-A&subject=Maths+Extension")
+        self.assertEqual(["Fractions"], [item["title"] for item in listing.json["materials"]])
+        self.assertNotIn("pdf", listing.json["materials"][0])
+        self.assertNotIn("email", listing.json["materials"][0])
+        pdf = visitor.get(public + "/1/pdf")
+        self.assertEqual(content, pdf.data)
+        self.assertIn("attachment;", pdf.headers["Content-Disposition"])
+        self.assertEqual("no-store", pdf.headers["Cache-Control"])
+        self.assertEqual(404, visitor.get("/public/s/another-school/materials/1/pdf").status_code)
+        self.call(visitor, "GET", "portal", status=401)
+        for _ in range(2):
+            response = visitor.post(public + "/1/report", json={"kind": "Material", "reason": "Private information"},
+                                    headers={"X-School-Request": "1"})
+            self.assertEqual(200, response.status_code)
+        self.assertEqual(1, self.call(self.admin, "GET", "portal")["materials"][0]["reports"])
+        self.assertEqual("Private information", self.call(self.admin, "GET", "materials/1/reports")["reports"][0]["reason"])
+        self.call(teacher, "GET", "materials/1/reports", status=403)
+        self.call(self.admin, "POST", "materials/1/unpublish", {})
+        self.assertEqual(404, visitor.get(public + "/1/pdf").status_code)
+        self.call(teacher, "DELETE", "materials/1", {})
+
+    def test_android_entry_manifest_privacy_and_association(self):
+        visitor = app.test_client()
+        self.assertIn(b"School code", visitor.get("/app").data)
+        manifest = visitor.get("/app.webmanifest")
+        self.assertEqual("/app", manifest.json["start_url"])
+        self.assertEqual("standalone", manifest.json["display"])
+        self.assertEqual(200, visitor.get("/offline-worker.js").status_code)
+        self.assertEqual([], visitor.get("/.well-known/assetlinks.json").json)
+        fingerprint = ":".join(["ab"] * 32)
+        with patch.dict("os.environ", {"CAMPUSDESK_ANDROID_FINGERPRINTS": fingerprint,
+                                      "CAMPUSDESK_SUPPORT_EMAIL": "office@example.com"}):
+            target = visitor.get("/.well-known/assetlinks.json").json[0]["target"]
+            self.assertEqual("in.campusdesk.schoolapp", target["package_name"])
+            self.assertEqual([fingerprint.upper()], target["sha256_cert_fingerprints"])
+            self.assertIn(b"office@example.com", visitor.get("/privacy").data)

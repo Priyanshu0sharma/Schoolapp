@@ -353,6 +353,30 @@ dialog::backdrop { background: #12281ec0; }
 .fee-metrics .kpi strong { font-size: 21px; overflow-wrap: anywhere; }
 .print-brand { display: flex; align-items: center; gap: 10px; }
 .print-brand .school-brand { color: var(--ink); }
+.study-shell { min-height: 100vh; }
+.study-header, .study-main, .study-footer { width: min(100% - 32px, 880px); margin-inline: auto; }
+.study-header { display: flex; gap: 12px; align-items: center; justify-content: space-between; min-height: 70px; border-bottom: 1px solid var(--line); }
+.study-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 750; }
+.study-main { padding-block: 26px 40px; }
+.study-status:empty { display: none; }
+.study-resources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin-block: 12px; }
+.study-resource { padding: 16px; border: 1px solid var(--line); border-radius: 7px; background: #fff; min-width: 0; overflow-wrap: anywhere; }
+.study-resource h2 { font-size: 17px; margin: 4px 0 12px; }
+.study-category, .study-footer { font-size: 13px; color: var(--muted); }
+.study-category { margin: 0; }
+.study-footer { padding-block: 16px; border-top: 1px solid var(--line); }
+.study-notes { margin-bottom: 12px; }
+.study-notes p { white-space: pre-wrap; }
+.study-notes summary { cursor: pointer; font-weight: 650; }
+.study-filters { padding-inline: 0; }
+.study-filters label, .mobile-school-form label { min-width: 0; }
+.mobile-school-form { display: grid; gap: 12px; max-width: 480px; }
+.mobile-school-form .row-actions > * { min-height: 44px; }
+.checkbox-label { display: flex; gap: 8px; align-items: flex-start; flex-direction: row; }
+.checkbox-label input { width: 16px; min-height: 16px; flex: none; }
+.privacy-copy { max-width: 680px; line-height: 1.65; }
+.privacy-copy h2 { font-size: 19px; margin-top: 24px; }
+.privacy-copy a { text-decoration: underline; }
 
 @media (min-width: 621px) and (max-width: 960px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); }

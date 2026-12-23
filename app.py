@@ -1,20 +1,24 @@
 """Vercel Flask entry point for the CampusDesk school portal."""
 
 import os
+import re
+from io import BytesIO
 from types import SimpleNamespace
 
-from flask import Flask, Response, jsonify, redirect, request, send_from_directory
+from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, send_from_directory
 from urllib.parse import urlsplit
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMediaType
 
-from school.server import ApiError, ROOT, SECURITY_HEADERS, run_api, school_slug
+from school.server import ApiError, ROOT, SECURITY_HEADERS, integer, run_api, school_slug
+from school.materials import MATERIAL_REQUEST_LIMIT, public_data, report
 from school.platform_control import MAX_AGE, dispatch
 from school.storage import database_url
 from school.realtime import subscription_url
 
-app = Flask(__name__, static_folder=None)
+app = Flask(__name__, static_folder=None, template_folder=str(ROOT))
 app.config["MAX_CONTENT_LENGTH"] = 128000
-ASSETS = {"school.css", "school.js", "icons.js", "campus.png"}
+ASSETS = {"school.css", "school.js", "icons.js", "campus.png", "materials.js", "mobile.js",
+          "app-icon.svg", "offline-worker.js", "offline.html"}
 PLATFORM_COOKIE = "campusdesk_operator"
 REVIEW_ASSETS = ROOT / "review"
 
@@ -58,6 +62,94 @@ def response_headers(response):
 @app.get("/s/<slug>/")
 def index(slug=None):
     return send_from_directory(ROOT, "index.html")
+
+
+@app.get("/app")
+def mobile_start():
+    return send_from_directory(ROOT, "mobile.html")
+
+
+@app.get("/app.webmanifest")
+def web_manifest():
+    return send_from_directory(ROOT, "app.webmanifest", mimetype="application/manifest+json")
+
+
+@app.get("/privacy")
+def privacy():
+    email = os.environ.get("CAMPUSDESK_SUPPORT_EMAIL", "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", email):
+        email = ""
+    return render_template("privacy.html", support_email=email)
+
+
+@app.get("/.well-known/assetlinks.json")
+def asset_links():
+    fingerprints = sorted({value.strip().upper()
+        for value in os.environ.get("CAMPUSDESK_ANDROID_FINGERPRINTS", "").split(",")
+        if re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}", value.strip())})
+    return jsonify([{
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": {
+            "namespace": "android_app",
+            "package_name": "in.campusdesk.schoolapp",
+            "sha256_cert_fingerprints": fingerprints,
+        },
+    }] if fingerprints else [])
+
+
+@app.get("/s/<slug>/study")
+def study_page(slug):
+    response = send_from_directory(ROOT, "materials.html")
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
+@app.get("/public/s/<slug>/materials")
+@app.get("/public/s/<slug>/materials/<int:record>/pdf")
+def public_study(slug, record=None):
+    try:
+        require_deployed_database()
+        slug = school_slug(slug)
+        if slug == "demo" and os.environ.get("SCHOOL_DEMO") != "1":
+            raise ApiError(404, "Open your school's study link.")
+        if record is not None:
+            record = integer({"material": record}, "material")
+            pdf, name = public_data(slug, record=record)
+            response = send_file(BytesIO(pdf), mimetype="application/pdf", download_name=name, as_attachment=True)
+        else:
+            classroom, subject = request.args.get("class", ""), request.args.get("subject", "")
+            if len(classroom) > 24 or len(subject) > 80:
+                raise ApiError(400, "Invalid study material filter.")
+            before = integer(request.args, "before") if "before" in request.args else None
+            response = jsonify(public_data(slug, classroom=classroom, subject=subject, before=before))
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        return response
+    except ApiError as error:
+        return jsonify(error=error.message), error.status
+    except Exception:
+        app.logger.exception("Study library request failed")
+        return jsonify(error="Study Material is temporarily unavailable."), 503
+
+
+@app.post("/public/s/<slug>/materials/<int:record>/report")
+def report_material(slug, record):
+    try:
+        require_deployed_database()
+        slug = school_slug(slug)
+        if slug == "demo" and os.environ.get("SCHOOL_DEMO") != "1":
+            raise ApiError(404, "Open your school's study link.")
+        request.max_content_length = 2048
+        report(slug, integer({"material": record}, "material"), request_data())
+        return jsonify(ok=True)
+    except ApiError as error:
+        return jsonify(error=error.message), error.status
+    except RequestEntityTooLarge:
+        return jsonify(error="Request is too large."), 413
+    except (ValueError, BadRequest, UnsupportedMediaType):
+        return jsonify(error="Invalid report."), 400
+    except Exception:
+        app.logger.exception("Study material report failed")
+        return jsonify(error="Could not send the report."), 503
 
 
 @app.get("/review")
@@ -121,6 +213,8 @@ def realtime_browser():
 def api(route, slug=None):
     try:
         slug = school_slug(slug or os.environ.get("SCHOOL_DEFAULT_WORKSPACE", "demo"))
+        if request.method in ("POST", "PUT") and (route == "materials" or route.startswith("materials/")):
+            request.max_content_length = MATERIAL_REQUEST_LIMIT
         data = request_data()
         demo = slug == "demo" and os.environ.get("SCHOOL_DEMO") == "1"
         read_only = demo and bool(os.environ.get("VERCEL"))

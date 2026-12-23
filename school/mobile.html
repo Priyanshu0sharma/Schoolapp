@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#184a37">
+  <link rel="manifest" href="/app.webmanifest">
+  <link rel="icon" href="/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/school.css">
+  <script src="/mobile.js" defer></script>
+  <title>CampusDesk | Open your school</title>
+</head>
+<body class="study-shell">
+  <header class="study-header"><a href="/app" class="study-brand"><img src="/app-icon.svg" width="36" height="36" alt=""> <span>CampusDesk</span></a></header>
+  <main class="study-main">
+    <div class="page-heading"><div><h1>Open your school</h1></div></div>
+    <form id="school-picker" class="mobile-school-form">
+      <label>School code or portal link<input name="school" type="text" required maxlength="200"
+        autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="e.g. green-valley"></label>
+      <p class="error" id="school-picker-error" role="alert"></p>
+      <div class="row-actions">
+        <button class="btn primary" type="submit" name="open" value="portal">School login</button>
+        <button class="btn outline" type="submit" name="open" value="study">Study Material</button>
+      </div>
+    </form>
+  </main>
+  <footer class="study-footer"><a href="/privacy">Privacy and data requests</a></footer>
+</body>
+</html>

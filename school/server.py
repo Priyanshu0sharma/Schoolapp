@@ -712,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
     def route(self, db, path, data):
         method = self.command
         if (method, path) == ("GET", "/api/config"):
-            return {"demo": self.server.demo, "workspace": workspace_settings(db), **self.policy}, None
+            return {"demo": self.server.demo, "workspace": {**workspace_settings(db), "slug": self.school}, **self.policy}, None
         if (method, path) == ("POST", "/api/login"):
             return Handler.login(self, db, data)
         token = Handler.cookie_token(self)
@@ -722,9 +722,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(401, "Please sign in.")
         upgrade(db, self.school, locked=method != "GET")
         if __package__:
-            from . import operations
+            from . import operations, materials
         else:
-            import operations
+            import operations, materials
         if (method, path) == ("GET", "/api/live/notifications"):
             if not isinstance(db, Postgres):
                 return {"subscription": None}, None
@@ -740,7 +740,9 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}, expired
         if (method, path) == ("GET", "/api/portal"):
             result = portal_data(db, user, self.policy["modules"])
+            result["workspace"]["slug"] = self.school
             result.update(operations.portal(db, user, self.policy["modules"]))
+            result["materials"] = materials.staff_index(db, user) if self.policy["modules"]["materials"] else []
             result.update(self.policy)
             if not self.policy["modules"]["calendar"] and self.policy["modules"]["attendance"]:
                 result["attendance_holidays"] = rows(db, """SELECT start,"end" FROM events WHERE type='Holiday'""")
@@ -760,6 +762,8 @@ class Handler(BaseHTTPRequestHandler):
                           a.name AS actor,s.name AS student FROM attendance_changes c
                           JOIN accounts a ON a.id=c.actor_id JOIN students s ON s.id=c.student_id
                           WHERE c.day=? ORDER BY c.changed_at DESC LIMIT 200""", (day,))}, None
+        if method == "GET" and (match := re.fullmatch(r"/api/materials/(\d+)/reports", path)):
+            return {"reports": materials.reports(db, user, int(match[1]))}, None
         if (method, path) == ("POST", "/api/password"):
             change_password(db, user, data, True)
             return {"ok": True}, expired
@@ -777,6 +781,16 @@ class Handler(BaseHTTPRequestHandler):
             operations.charge(db, user, data)
         elif method == "POST" and (match := re.fullmatch(r"/api/fees/(\d+)/payments", path)):
             operations.pay(db, user, data, int(match[1]))
+        elif method == "POST" and (match := re.fullmatch(r"/api/materials/(\d+)/unpublish", path)):
+            materials.unpublish(db, user, int(match[1]))
+        elif match := re.fullmatch(r"/api/materials(?:/(\d+))?", path):
+            record = int(match[1]) if match[1] else None
+            if (method == "POST" and record is None) or (method == "PUT" and record is not None):
+                materials.save(db, user, data, record)
+            elif method == "DELETE" and record is not None:
+                materials.delete(db, user, record)
+            else:
+                raise ApiError(405, "Method not allowed.")
         elif method == "PUT" and (match := re.fullmatch(r"/api/accounts/(\d+)/children", path)):
             require(user, "admin")
             record = int(match[1])

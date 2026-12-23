@@ -11,6 +11,7 @@ const sections = {
   settings: ["School Settings", "school"],
   admissions: ["Admissions", "users"], fees: ["Fees", "book"],
   homework: ["Homework", "book"], timetable: ["Timetable", "calendar"],
+  materials: ["Study Material", "book"],
 };
 const states = ["Present", "Absent", "Late", "Excused"];
 const noticeTypes = ["Academic", "Important", "Meeting", "Holiday", "General"];
@@ -25,6 +26,7 @@ let readOnly = false;
 let workspace = { name: "CampusDesk", location: "", theme: "forest", logo: "" };
 const workspaceMatch = location.pathname.match(/^\/s\/([a-z0-9-]+)\/?$/);
 const apiRoot = workspaceMatch ? "/api/s/" + workspaceMatch[1] + "/" : "/api/";
+const studyLink = () => "/s/" + encodeURIComponent(workspaceMatch?.[1] || workspace.slug || "demo") + "/study";
 let toastTimer;
 let editorAction;
 
@@ -170,6 +172,7 @@ function renderLogin(message = "", unavailable = false) {
           </div></div>` : ""}
           <p class="login-footer login-links"><a href="/review/">Open product tour</a> &middot; <a href="/admin">Platform admin</a></p>
         </div>
+        <p class="login-footer"><a href="${studyLink()}">Study Material</a> &middot; <a href="/app">Change school</a> &middot; <a href="/privacy">Privacy</a></p>
         <p class="login-footer">${icon("lock")} CampusDesk ${workspace.email ? '&middot; <a href="mailto:' + safe(workspace.email) + '">Contact school</a>' : ""}</p>
       </div>
       <div class="login-image">
@@ -179,6 +182,7 @@ function renderLogin(message = "", unavailable = false) {
 }
 
 function enabled(page) {
+  if (page === "materials" && (parent() || model.user.role === "accountant")) return false;
   if (page === "admissions" && !leadership()) return false;
   if (page === "fees" && !finance() && !parent()) return false;
   if (model.user.role === "accountant" && ["students", "attendance", "academics", "homework", "timetable"].includes(page)) return false;
@@ -246,6 +250,7 @@ function render() {
     notices: noticesPage, calendar: calendarPage, notifications: notificationsPage, accounts: accountsPage,
     settings: schoolSettingsPage, admissions: admissionsPage, fees: feesPage,
     homework: homeworkPage, timetable: timetablePage,
+    materials: staffMaterialsPage,
   };
   app.innerHTML = `
     <div class="shell">
@@ -258,7 +263,8 @@ function render() {
           ${["dashboard", "students", "attendance", "academics"].map(navItem).join("")}</div>
           ${["admissions", "fees"].some(enabled) ? `<div class="nav-group"><p>SCHOOL OFFICE</p>${["admissions", "fees"].map(navItem).join("")}</div>` : ""}
           <div class="nav-group"><p>SCHOOL LIFE</p>
-          ${["homework", "timetable", "notices", "calendar", "notifications"].map(navItem).join("")}</div>
+          ${["homework", "timetable", "materials", "notices", "calendar", "notifications"].map(navItem).join("")}
+          ${parent() && model.modules.materials !== false ? `<a class="nav-link" href="${studyLink()}">${icon("book")}<span>Study Material</span></a>` : ""}</div>
           ${admin() ? `<div class="nav-group"><p>ADMINISTRATION</p>${navItem("accounts")}${navItem("settings")}</div>` : ""}
         </nav>
         <div class="sidebar-bottom">
@@ -822,6 +828,49 @@ function periodEditor(id) {
   ].join(""), "", saveEditor("timetable", id, "Timetable saved."));
 }
 
+function staffMaterialsPage() {
+  const rows = model.materials.filter(matchesClass).map(item => `<tr>
+    <td><strong>${safe(item.title)}</strong><small class="cell-sub">${safe(item.subject)}</small></td>
+    <td>${safe(item.class)}</td><td>${dateLabel(item.added_on)}</td><td>${pill(item.published ? "Published" : "Draft")}
+    ${item.reports && leadership() ? `<div class="cell-sub">${action("Review reports (" + item.reports + ")", "material-reports:" + item.id)}</div>` : ""}</td>
+    <td>${item.editable ? `<div class="row-actions">
+    ${iconButton("Edit material", "material-edit:" + item.id, "edit")}
+    ${iconButton("Delete material", "material-delete:" + item.id, "trash")}</div>` : "-"}</td></tr>`).join("");
+  return heading("Study Material", "Class notes, PDFs and resource links.",
+    `<a class="btn outline" href="${studyLink()}">${icon("arrow")} Student view</a>` +
+    action("Add material", "material-edit", "plus", "primary")) +
+    panel("Resource library", "", classFilter() + table(["Material", "Class", "Added on", "Visibility", "Actions"], rows, "No material added."));
+}
+
+function materialEditor(id) {
+  const item = model.materials.find(row => row.id === id) || {};
+  openDialog(id ? "Edit study material" : "Add study material", [
+    select("Class", "class", classOptions(), item.class || view.group),
+    input("Subject", "subject", item.subject, "text", "required maxlength=80"),
+    input("Title", "title", item.title, "text", "required maxlength=120"),
+    select("Visibility", "visibility", ["Draft", "Published"], item.published ? "Published" : "Draft"),
+    textarea("Notes", "body", item.body, "maxlength=12000"),
+    `<div class="wide">${input("Resource link (HTTPS)", "link", item.link, "url", "maxlength=2000")}</div>`,
+    '<label class="wide">PDF (up to 2 MB)<input name="pdf_upload" type="file" accept=".pdf,application/pdf"></label>',
+    item.file_name ? `<label class="wide checkbox-label"><input name="remove_pdf" type="checkbox" value="yes"> Remove ${safe(item.file_name)}</label>` : "",
+    '<div class="wide"><label class="checkbox-label"><input name="confirm_public" type="checkbox" value="yes"> This material can be shared publicly without a password.</label><a class="text-link" href="/privacy#publishing" target="_blank" rel="noopener">Publishing rules</a></div>',
+  ].join(""), "", async data => {
+    const file = data.pdf_upload;
+    delete data.pdf_upload;
+    if (file?.size) {
+      if (file.size > 2 * 1024 * 1024) throw new Error("Choose a PDF no larger than 2 MB.");
+      data.pdf = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1]);
+        reader.onerror = () => reject(new Error("Could not read the PDF."));
+        reader.readAsDataURL(file);
+      });
+      data.file_name = file.name.slice(0, 100);
+    }
+    await saveEditor("materials", id, "Study material saved.")(data);
+  });
+}
+
 async function attendanceAudit() {
   const day = view.day;
   const { changes } = await api("attendance/audit/" + day);
@@ -1126,6 +1175,23 @@ const actions = {
   "homework-delete": id => confirmDelete("homework", id, "assignment"),
   "period-edit": id => periodEditor(Number(id)),
   "period-delete": id => confirmDelete("timetable", id, "period"),
+  "material-edit": id => materialEditor(Number(id)),
+  "material-delete": id => confirmDelete("materials", id, "resource"),
+  "material-reports": async id => {
+    const item = model.materials.find(row => row.id === Number(id));
+    if (!item) return;
+    const { reports } = await api("materials/" + id + "/reports");
+    openDialog("Reports: " + item.title, table(["Category", "Reason", "Date"], reports.map(report =>
+      `<tr><td>${safe(report.kind)}</td><td>${safe(report.reason)}</td><td>${dateLabel(report.reported_on)}</td></tr>`).join(""),
+    "No reports."), item.published ? action("Unpublish", "material-unpublish:" + id) : "");
+    labelTableRows(editor);
+  },
+  "material-unpublish": async id => {
+    await api("materials/" + id + "/unpublish", "POST");
+    editor.close();
+    await refresh();
+    flash("Material unpublished.");
+  },
   day: showDay,
   "export-marks": exportMarks,
   "month-today": () => { view.month = model.today.slice(0, 7) + "-01"; render(); },

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#184a37">
+  <title>Study Material | CampusDesk</title>
+  <link rel="stylesheet" href="/school.css">
+  <script src="/icons.js" defer></script>
+  <script src="/materials.js" defer></script>
+</head>
+<body class="study-shell">
+  <header class="study-header">
+    <a href="/app" class="study-brand"><img src="/app-icon.svg" width="32" height="32" alt=""> <span>CampusDesk</span></a>
+    <a id="school-login" class="btn outline" href="/app">School login</a>
+  </header>
+  <main class="study-main">
+    <div class="page-heading"><div><h1>Study Material</h1><p id="study-school" aria-live="polite"></p></div></div>
+    <div class="filters study-filters" id="study-filters" hidden>
+      <label>Class<select id="study-class"></select></label>
+      <label>Subject<select id="study-subject"></select></label>
+    </div>
+    <p id="study-status" role="status" class="study-status">Loading study material...</p>
+    <div id="study-resources" class="study-resources" aria-busy="true"></div>
+    <button id="study-more" class="btn outline" type="button" hidden>Load more</button>
+    <button id="study-clear-hidden" class="btn outline" type="button" hidden>Restore hidden publishers</button>
+  </main>
+  <footer class="study-footer"><a href="/privacy">Privacy and publishing rules</a></footer>
+  <dialog id="report-dialog" aria-labelledby="report-title">
+    <div class="dialog-head"><h2 id="report-title">Report study material</h2></div>
+    <form id="report-form">
+      <div class="dialog-body form-grid">
+        <label>Report<select name="kind"><option>Material</option><option>Publisher</option></select></label>
+        <label>Reason<select name="reason"><option>Private information</option><option>Inappropriate content</option><option>Unsafe link</option><option>Other</option></select></label>
+        <p class="error wide" id="report-error" role="alert"></p>
+      </div>
+      <div class="dialog-footer"><button class="btn outline" type="button" id="report-cancel">Cancel</button>
+        <button class="btn primary" type="submit">Send report</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

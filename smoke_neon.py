@@ -1,6 +1,7 @@
 """Exercise the running Flask app against an isolated, disposable Neon schema."""
 
 import argparse
+import base64
 import json
 import secrets
 import subprocess
@@ -27,7 +28,8 @@ def smoke(require_realtime=False):
     worker.start()
 
     def call(route, data=None, cookie=""):
-        url = f"http://127.0.0.1:{http.server_port}/api/s/{slug}/{route}"
+        origin = f"http://127.0.0.1:{http.server_port}"
+        url = origin + (route if route.startswith("/") else f"/api/s/{slug}/{route}")
         body = json.dumps(data).encode() if data is not None else None
         headers = {"Content-Type": "application/json", "X-School-Request": "1", "Cookie": cookie}
         with urlopen(Request(url, data=body, headers=headers), timeout=20) as response:
@@ -64,6 +66,18 @@ def smoke(require_realtime=False):
         if not (parent["fee_charges"][0]["amount"] == 2400 and parent["homework"][0]["class"] == "7-A"):
             raise RuntimeError("Parent portal did not load the linked fee charge and class homework.")
         print("Flask + Neon Postgres: linked parent loaded fee charge and class homework")
+        material = {"class": "7-A", "subject": "Science Enrichment", "title": "Chapter review",
+                    "body": "Read chapter two.", "visibility": "Published", "confirm_public": "yes",
+                    "file_name": "chapter.pdf", "pdf": base64.b64encode(b"%PDF-1.4\nsmoke fixture\n%%EOF\n").decode()}
+        call("materials", material, cookie)
+        public_route = f"/public/s/{slug}/materials"
+        libraries, _ = call(public_route + "?class=7-A")
+        item = libraries["materials"][0]
+        assert item["subject"] == material["subject"]
+        with urlopen(f"http://127.0.0.1:{http.server_port}{public_route}/{item['id']}/pdf", timeout=20) as response:
+            assert response.headers["Content-Type"] == "application/pdf"
+            assert response.read() == base64.b64decode(material["pdf"])
+        print("Flask + Neon Postgres: published class material and PDF loaded without a session")
         live, _ = call("live/notifications", cookie=cookie)
         if live["subscription"]:
             subprocess.run(

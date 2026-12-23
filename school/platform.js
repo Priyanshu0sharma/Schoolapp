@@ -6,7 +6,7 @@ const statuses = ["Trial", "Active", "Suspended"];
 const featureNames = {
   attendance: "Attendance", academics: "Academics", notices: "Notice board",
   calendar: "Calendar", notifications: "Notifications", admissions: "Admissions", fees: "Fees",
-  homework: "Homework", timetable: "Timetable",
+  homework: "Homework", timetable: "Timetable", materials: "Study Material",
 };
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 const safe = value => String(value ?? "").replace(/[&<>"']/g, char => ({

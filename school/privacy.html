@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#184a37">
+  <title>Privacy and data requests | CampusDesk</title>
+  <link rel="stylesheet" href="/school.css">
+</head>
+<body class="study-shell">
+  <header class="study-header"><a href="/app" class="study-brand"><img src="/app-icon.svg" width="32" height="32" alt=""> CampusDesk</a></header>
+  <main class="study-main privacy-copy">
+    <h1>Privacy and data requests</h1>
+    <p>CampusDesk provides school management and study materials. Schools create staff and parent accounts and manage their own school records. Reading public Study Material does not require an account.</p>
+    <h2>Information used by the app</h2>
+    <p>Depending on the school and your role, CampusDesk uses account details, student and guardian contact information, enrollment, attendance, marks, fee records and school communications. The service uses session cookies for access and IP addresses for login security. The Android/web chooser remembers the last school code on your device. The app does not take online payments or request device location, contacts, camera or microphone.</p>
+    <h2>Who can access information</h2>
+    <p>Access to private records is limited by school and role. Hosting and database providers, including Vercel and Neon, process data to operate the service. A school's published study materials are accessible without a password; schools should not include student records or other private information in those resources.</p>
+    <h2 id="publishing">Public study material rules</h2>
+    <p>Only publish materials you are entitled to share with the class. Personal records, harassment, sexual or exploitative content, dangerous instructions, and deceptive or harmful links are prohibited. Readers can report a resource or its publisher to the school, or block a publisher on their device. School leadership can review reports and remove content.</p>
+    <h2 id="data-requests">Access, correction and deletion requests</h2>
+    <p>Contact your school's office to request access, correction, account closure or deletion. Include your school code and your sign-in email, but do not send your password. The school may verify your identity and may need to retain some academic or financial records. Ask your school about its retention periods.</p>
+    {% if support_email %}
+    <p>For platform privacy questions or unresolved requests, email <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
+    {% endif %}
+  </main>
+  <footer class="study-footer"><a href="/app">Back to CampusDesk</a></footer>
+</body>
+</html>

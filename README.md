@@ -76,6 +76,12 @@ Open [the local demo](http://127.0.0.1:5501/). The sign-in page has demo shortcu
 
 ## Deploy on Vercel
 
+### Study Material and Android
+
+Teachers can add notes, a PDF (up to 2 MB), and/or an HTTPS link in **Study Material** for their assigned class. School leadership can publish across classes. Subjects are typed by staff. Drafts are private. Share `/s/<school-slug>/study` for password-free access to published material. Schools can review reported resources and unpublish them.
+
+The Android launcher opens `/app`, where users enter a school code or link. See [Android build and Play release instructions](android/README.md).
+
 1. Import this repository into Vercel. Keep **Root Directory** at the repository root and select the **Flask** preset. Leave the dashboard's build and output overrides unset so `vercel.json` builds the Realtime asset.
 2. Connect a Postgres database from the Vercel Marketplace, for example Neon. Set **DATABASE_URL** in Vercel to the pooled TLS connection string. The database role needs permission to create schemas when provisioning. Give previews and production separate databases if both will be used. The server also recognizes **POSTGRES_URL**.
 3. Before opening the deployment, provision its workspaces from a trusted terminal with the connection string for that same database. Keep connection strings and passwords out of Git and screenshots.

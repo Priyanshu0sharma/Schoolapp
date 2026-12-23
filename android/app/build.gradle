@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application' version '8.11.1'
+}
+
+android {
+    namespace 'in.campusdesk.schoolapp'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'in.campusdesk.schoolapp'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+        def host = providers.gradleProperty('campusdeskHost').getOrElse('schoolapp-dusky.vercel.app')
+        if (!(host ==~ /[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/)) {
+            throw new GradleException('campusdeskHost must be an HTTPS hostname without a path.')
+        }
+        manifestPlaceholders = [siteHost: host]
+        resValue 'string', 'launch_url', "https://${host}/app"
+        resValue 'string', 'asset_statements',
+            "[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://${host}\"}}]"
+    }
+
+    def signing = ['CAMPUSDESK_KEYSTORE', 'CAMPUSDESK_STORE_PASSWORD', 'CAMPUSDESK_KEY_ALIAS', 'CAMPUSDESK_KEY_PASSWORD']
+        .collectEntries { key -> [key, providers.environmentVariable(key).orNull] }
+    if (signing.values().any { it } && !signing.values().every { it }) {
+        throw new GradleException('Set all four CAMPUSDESK signing variables or leave all four unset.')
+    }
+    if (signing.values().every { it }) {
+        signingConfigs {
+            upload {
+                storeFile = file(signing.CAMPUSDESK_KEYSTORE)
+                storePassword = signing.CAMPUSDESK_STORE_PASSWORD
+                keyAlias = signing.CAMPUSDESK_KEY_ALIAS
+                keyPassword = signing.CAMPUSDESK_KEY_PASSWORD
+            }
+        }
+        buildTypes.release.signingConfig = signingConfigs.upload
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

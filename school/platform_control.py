@@ -18,7 +18,7 @@ else:
     from storage import MissingWorkspace, Postgres, connect as storage_connect
 
 MODULES = ("attendance", "academics", "notices", "calendar", "notifications", "admissions", "fees",
-           "homework", "timetable")
+           "homework", "timetable", "materials")
 PLANS = ("Starter", "Growth", "Enterprise")
 STATUSES = ("Trial", "Active", "Suspended")
 CATALOG = "platform-internal"
@@ -81,7 +81,7 @@ def school_policy(slug, path):
     area = path.split("/")[2]
     feature = {"attendance": "attendance", "marks": "academics", "notices": "notices",
                "events": "calendar", "notifications": "notifications", "admissions": "admissions", "fees": "fees",
-               "homework": "homework", "timetable": "timetable"}.get(area)
+               "homework": "homework", "timetable": "timetable", "materials": "materials"}.get(area)
     if feature and not policy["modules"][feature]:
         raise server.ApiError(403, "This module is disabled for your school.")
     return policy
